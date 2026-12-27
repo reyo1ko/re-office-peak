@@ -1,0 +1,43 @@
+[package]
+name = "office-peek"
+version = "0.1.0"
+edition = "2024"
+description = "xlsx / pptx viewer (view only)"
+license = "MIT"
+publish = false
+
+[dependencies]
+betteroffice-xlsx = { version = "=0.7.1", default-features = false, features = ["raster", "fonts"] }
+betteroffice-pptx = { version = "=0.7.1", default-features = false, features = ["raster", "fonts"] }
+eframe = { version = "0.38.1", default-features = false, features = ["glow", "x11"] }
+png = "0.18"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+ttf-parser = "0.25"
+memmap2 = "0.9"
+unicode-normalization = "0.1"
+zip = { version = "8", default-features = false, features = ["deflate"] }
+roxmltree = "0.21"
+
+[dev-dependencies]
+# 窓を出さずに画面の操作と描画を確かめる(src/ui_tests.rs)
+egui_kittest = { version = "0.38.1", features = ["eframe", "wgpu"] }
+
+[build-dependencies]
+png = "0.18"
+winresource = "0.1"
+
+[target.'cfg(windows)'.dependencies]
+eframe = { version = "0.38.1", default-features = false, features = ["glow", "wgpu"] }
+# タスクトレイ常駐(--tray)
+tray-icon = { version = "0.29", default-features = false }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging"] }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+strip = true
+codegen-units = 4
+
+[profile.dev]
+opt-level = 2
+debug = false
