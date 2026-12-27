@@ -311,6 +311,8 @@ powershell -ExecutionPolicy Bypass -File scripts\make_dist.ps1
 ```
 
 - `cargo build --release --locked` のあと、`dist\office-peek-<版>-windows-x64.zip` を作る。
+- exe に残るソースの場所からユーザー名を除く（`--remap-path-prefix` で `C:\build` に置き換える）。残っていたら zip を作らずに止まる。
+- `make_dist.ps1` は BOM 付き UTF-8 で保存する。BOM がないと Windows PowerShell が日本語を読み違え、コメントの次の行が実行されないことがある。
 - 中身は同じ名前のフォルダ1つに、`office-peek.exe`、`README.md`、`LICENSE`、`THIRD-PARTY-LICENSES.txt`。
 - `THIRD-PARTY-LICENSES.txt` は `scripts/third_party_licenses.py` が作る。`cargo metadata` で Windows 向けの通常の依存（272 クレート、2026-12-28 時点）をたどり、各クレートの LICENSE などのファイルを書き写す。ファイルを含まないクレート（betteroffice、egui など 37 個）は、Apache-2.0 を選べるものは末尾の Apache License 2.0 全文で、MIT だけのもの（i_key_sort、wuff、yrs）は作者名を入れた MIT の文で補う。通信はしない。
 - 依存のライセンスは、GPL だけのものを含まない（`Apache-2.0 OR GPL-2.0-only` の1つは Apache-2.0 を選ぶ）。依存を変えたら、この点を確かめ直す。
@@ -3950,8 +3952,19 @@ Set-Location (Split-Path $PSScriptRoot)
 $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
 $name = "office-peek-$version-windows-x64"
 
-cargo build --release --locked
+# exe にはソースの場所が残る。ユーザー名が入らないよう、ユーザーのフォルダを別の名前に置き換える。
+$env:CARGO_ENCODED_RUSTFLAGS = "--remap-path-prefix=$env:USERPROFILE=C:\build"
+try { cargo build --release --locked } finally { Remove-Item Env:CARGO_ENCODED_RUSTFLAGS }
 if ($LASTEXITCODE -ne 0) { throw "ビルドに失敗しました" }
+
+# 置き換えの漏れがあれば、配布物を作らずに止める。
+$bytes = [IO.File]::ReadAllBytes("$PWD\target\release\office-peek.exe")
+foreach ($encoding in 'iso-8859-1', 'utf-16') {
+    $text = [Text.Encoding]::GetEncoding($encoding).GetString($bytes)
+    if ($text.IndexOf($env:USERPROFILE, [StringComparison]::OrdinalIgnoreCase) -ge 0) {
+        throw "exe にユーザーのフォルダ名が残っています ($encoding)"
+    }
+}
 
 $stage = "dist\$name"
 if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }

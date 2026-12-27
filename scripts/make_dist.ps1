@@ -1,4 +1,4 @@
-# 配布用 zip を dist\ に作る(GitHub の Releases に添付する)。
+﻿# 配布用 zip を dist\ に作る(GitHub の Releases に添付する)。
 # 使い方(プロジェクトのフォルダで): powershell -ExecutionPolicy Bypass -File scripts\make_dist.ps1
 # 中身: office-peek.exe、README.md、LICENSE、THIRD-PARTY-LICENSES.txt
 $ErrorActionPreference = 'Stop'
@@ -7,8 +7,19 @@ Set-Location (Split-Path $PSScriptRoot)
 $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
 $name = "office-peek-$version-windows-x64"
 
-cargo build --release --locked
+# exe にはソースの場所が残る。ユーザー名が入らないよう、ユーザーのフォルダを別の名前に置き換える。
+$env:CARGO_ENCODED_RUSTFLAGS = "--remap-path-prefix=$env:USERPROFILE=C:\build"
+try { cargo build --release --locked } finally { Remove-Item Env:CARGO_ENCODED_RUSTFLAGS }
 if ($LASTEXITCODE -ne 0) { throw "ビルドに失敗しました" }
+
+# 置き換えの漏れがあれば、配布物を作らずに止める。
+$bytes = [IO.File]::ReadAllBytes("$PWD\target\release\office-peek.exe")
+foreach ($encoding in 'iso-8859-1', 'utf-16') {
+    $text = [Text.Encoding]::GetEncoding($encoding).GetString($bytes)
+    if ($text.IndexOf($env:USERPROFILE, [StringComparison]::OrdinalIgnoreCase) -ge 0) {
+        throw "exe にユーザーのフォルダ名が残っています ($encoding)"
+    }
+}
 
 $stage = "dist\$name"
 if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
