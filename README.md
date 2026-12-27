@@ -5,7 +5,7 @@ xlsx / pptx を表示するだけの、軽量な Windows 用ビューア(試作�
 
 ## ダウンロード
 
-Releases から `office-peek-0.1.0-windows-x64.zip` を取り、好きな場所に展開して
+Releases から `office-peek-0.1.1-windows-x64.zip` を取り、好きな場所に展開して
 `office-peek.exe` を起動します。Windows 10 / 11 (64bit) 用です。
 
 ## 使い方
