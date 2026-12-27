@@ -2613,19 +2613,28 @@ dependencies = [
 name = "office-peek"
 version = "0.1.1"
 dependencies = [
+ "eframe",
+ "egui_kittest",
+ "office-render",
+ "png",
+ "tray-icon",
+ "windows-sys 0.61.2",
+ "winresource",
+ "zip 8.6.0",
+]
+
+[[package]]
+name = "office-render"
+version = "0.1.0"
+dependencies = [
  "betteroffice-pptx",
  "betteroffice-xlsx",
  "chrono",
- "eframe",
- "egui_kittest",
  "memmap2",
  "png",
  "roxmltree",
- "tray-icon",
  "ttf-parser",
  "unicode-normalization",
- "windows-sys 0.61.2",
- "winresource",
  "zip 8.6.0",
 ]
 

@@ -8,7 +8,7 @@ use eframe::egui::{
     self, Align2, Color32, ColorImage, CornerRadius, FontId, Key, Modifiers, Pos2, Rect, Sense,
     Stroke, StrokeKind, TextureHandle, TextureOptions, Ui, Vec2, pos2, vec2,
 };
-use office_peek::engine::{Engine, Event, Image, Job, Meta, SheetMeta, SheetView, SlideMeta, Tracks};
+use office_render::engine::{Engine, Event, Image, Job, Meta, SheetMeta, SheetView, SlideMeta, Tracks};
 
 const PAPER: Color32 = Color32::WHITE;
 const DESK: Color32 = Color32::from_rgb(0xE9, 0xEB, 0xEE);

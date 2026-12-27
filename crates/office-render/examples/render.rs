@@ -1,5 +1,5 @@
-//! 画面なしで描画を確かめる: cargo run --example render -- 入力ファイル 出力フォルダ
-use office_peek::engine::*;
+//! 画面なしで描画を確かめる: cargo run -p office-render --example render -- 入力ファイル 出力フォルダ
+use office_render::engine::*;
 use std::time::Instant;
 
 fn main() {

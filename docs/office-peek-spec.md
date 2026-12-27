@@ -157,13 +157,14 @@
 | ファイル | 役割 |
 |---|---|
 | `src/main.rs` | 窓、操作、画面の描画（egui / eframe） |
-| `src/engine.rs` | 読み込みと描画のスレッド、固定枠と結合セルの合成 |
-| `src/drawings.rs` | Excel の図形・テキストボックス、図形の読み替え |
-| `src/fonts.rs` | PC のフォント検索、代替、TTC からの取り出し |
-| `src/lib.rs` | モジュール宣言 |
+| `crates/office-render/` | 読み込みと描画の部品（クレート `office-render`）。画面のライブラリに依存せず、reExplorer のプレビューでも使う。公開している関数や型を変えるときは、reExplorer 側も直す |
+| `crates/office-render/src/engine.rs` | 読み込みと描画のスレッド、固定枠と結合セルの合成 |
+| `crates/office-render/src/drawings.rs` | Excel の図形・テキストボックス、図形の読み替え |
+| `crates/office-render/src/fonts.rs` | PC のフォント検索、代替、TTC からの取り出し |
+| `crates/office-render/src/lib.rs` | 部品の入口（モジュール宣言） |
 | `build.rs` | アイコンを描き、Windows 用の exe に埋め込む |
-| `src/default_theme.xml` | テーマのない xlsx の図形に使う既定テーマ |
-| `examples/render.rs` | 画面なしで描画を確認する開発用ツール |
+| `crates/office-render/src/default_theme.xml` | テーマのない xlsx の図形に使う既定テーマ |
+| `crates/office-render/examples/render.rs` | 画面なしで描画を確認する開発用ツール |
 | `src/tray.rs` | タスクトレイ常駐（`--tray`、Windows のみ） |
 | `src/ui_tests.rs` | テスト専用。窓を出さずに画面の操作（ドロップ・キー・ホイール・クリック）を確かめる |
 | `docs/office-peek-spec.md` | この仕様書。GitHub ではこのフォルダに置く |
@@ -311,15 +312,16 @@ powershell -ExecutionPolicy Bypass -File scripts\make_dist.ps1
 
 - `cargo build --release --locked` のあと、`dist\office-peek-<版>-windows-x64.zip` を作る。
 - 中身は同じ名前のフォルダ1つに、`office-peek.exe`、`README.md`、`LICENSE`、`THIRD-PARTY-LICENSES.txt`。
-- `THIRD-PARTY-LICENSES.txt` は `scripts/third_party_licenses.py` が作る。`cargo metadata` で Windows 向けの通常の依存（271 クレート、2026-12-27 時点）をたどり、各クレートの LICENSE などのファイルを書き写す。ファイルを含まないクレート（betteroffice、egui など 37 個）は、Apache-2.0 を選べるものは末尾の Apache License 2.0 全文で、MIT だけのもの（i_key_sort、wuff、yrs）は作者名を入れた MIT の文で補う。通信はしない。
+- `THIRD-PARTY-LICENSES.txt` は `scripts/third_party_licenses.py` が作る。`cargo metadata` で Windows 向けの通常の依存（272 クレート、2026-12-28 時点）をたどり、各クレートの LICENSE などのファイルを書き写す。ファイルを含まないクレート（betteroffice、egui など 37 個）は、Apache-2.0 を選べるものは末尾の Apache License 2.0 全文で、MIT だけのもの（i_key_sort、wuff、yrs）は作者名を入れた MIT の文で補う。通信はしない。
 - 依存のライセンスは、GPL だけのものを含まない（`Apache-2.0 OR GPL-2.0-only` の1つは Apache-2.0 を選ぶ）。依存を変えたら、この点を確かめ直す。
 - 常駐（`--tray`）が動いていると exe を上書きできずビルドが失敗する。先に右クリック →「常駐を終了」で止める。
 
 ## 9. 受け入れ確認
 
-### 自動テスト（`cargo test`、想定: 7件成功）
+### 自動テスト（`cargo test`、想定: 8件成功）
 - フォント名の全角・半角が同一視される
 - TTC から取り出した書体が正しく読める
+- 資料を閉じた後や開き直した後に、前の資料の結果を混ぜない
 - 列名が正しい（A, Z, AA, ZZ, AAA, XFD）
 - 画面の操作（`src/ui_tests.rs`、4件）: 窓を出さず、画面も占有しない。試すファイルはテストの中で作る
   - ドラッグ&ドロップ: 重ねている間の幕、開く、置き換え、複数なら最初の1つ、エラーの後でも開ける
@@ -338,7 +340,7 @@ $env:OFFICE_PEEK_SHOTS = "C:\path\to\shots"; cargo test --release --bin office-p
 
 ### 画面なしの描画確認
 ```bash
-cargo run --example render -- 入力ファイル 出力フォルダ
+cargo run -p office-render --example render -- 入力ファイル 出力フォルダ
 ```
 想定: シートまたはスライドごとの PNG が、先に作っておいた出力フォルダにできる。
 
@@ -399,6 +401,11 @@ cargo run --example render -- 入力ファイル 出力フォルダ
 ### ファイル: `Cargo.toml`
 
 ````toml
+[workspace]
+members = [".", "crates/office-render"]
+default-members = [".", "crates/office-render"]
+resolver = "3"
+
 [package]
 name = "office-peek"
 version = "0.1.1"
@@ -408,18 +415,13 @@ license = "MIT"
 publish = false
 
 [dependencies]
-betteroffice-xlsx = { version = "=0.7.1", default-features = false, features = ["raster", "fonts"] }
-betteroffice-pptx = { version = "=0.7.1", default-features = false, features = ["raster", "fonts"] }
+# 読み込みと描画。reExplorer のプレビューとも共用する
+office-render = { path = "crates/office-render" }
 eframe = { version = "0.38.1", default-features = false, features = ["glow", "x11"] }
-png = "0.18"
-chrono = { version = "0.4", default-features = false, features = ["clock"] }
-ttf-parser = "0.25"
-memmap2 = "0.9"
-unicode-normalization = "0.1"
-zip = { version = "8", default-features = false, features = ["deflate"] }
-roxmltree = "0.21"
 
 [dev-dependencies]
+png = "0.18"
+zip = { version = "8", default-features = false, features = ["deflate"] }
 # 窓を出さずに画面の操作と描画を確かめる(src/ui_tests.rs)
 egui_kittest = { version = "0.38.1", features = ["eframe", "wgpu"] }
 
@@ -751,9 +753,37 @@ fn paint(x: f32, y: f32, size: u32) -> [f32; 4] {
 }
 ````
 
-### ファイル: `src/lib.rs`
+### ファイル: `crates/office-render/Cargo.toml`
+
+````toml
+[package]
+name = "office-render"
+version = "0.1.0"
+edition = "2024"
+description = "xlsx / pptx を画像に描く部品。画面のライブラリには依存しない"
+license = "MIT"
+publish = false
+
+[dependencies]
+betteroffice-xlsx = { version = "=0.7.1", default-features = false, features = ["raster", "fonts"] }
+betteroffice-pptx = { version = "=0.7.1", default-features = false, features = ["raster", "fonts"] }
+png = "0.18"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+ttf-parser = "0.25"
+memmap2 = "0.9"
+unicode-normalization = "0.1"
+zip = { version = "8", default-features = false, features = ["deflate"] }
+roxmltree = "0.21"
+````
+
+### ファイル: `crates/office-render/src/lib.rs`
 
 ````rust
+//! xlsx / pptx を読み込み、画像(RGBA)に描く部品。
+//!
+//! 画面のライブラリには依存しない。reOfficePeak (egui) と reExplorer (gpui) が使う。
+//! `engine::Engine` は専用のスレッドで動き、結果を `events` に返す。
+
 pub mod drawings;
 pub mod engine;
 pub mod fonts;
@@ -772,7 +802,7 @@ use eframe::egui::{
     self, Align2, Color32, ColorImage, CornerRadius, FontId, Key, Modifiers, Pos2, Rect, Sense,
     Stroke, StrokeKind, TextureHandle, TextureOptions, Ui, Vec2, pos2, vec2,
 };
-use office_peek::engine::{Engine, Event, Image, Job, Meta, SheetMeta, SheetView, SlideMeta, Tracks};
+use office_render::engine::{Engine, Event, Image, Job, Meta, SheetMeta, SheetView, SlideMeta, Tracks};
 
 const PAPER: Color32 = Color32::WHITE;
 const DESK: Color32 = Color32::from_rgb(0xE9, 0xEB, 0xEE);
@@ -1828,7 +1858,7 @@ fn write_deck(path: &Path) {
             ("_rels/.rels", format!(r#"{H}<Relationships xmlns="{PR}"><Relationship Id="rId1" Type="{R}/officeDocument" Target="ppt/presentation.xml"/></Relationships>"#)),
             ("ppt/presentation.xml", format!(r#"{H}<p:presentation {ns}><p:sldMasterIdLst><p:sldMasterId id="2147483648" r:id="rId1"/></p:sldMasterIdLst><p:sldIdLst><p:sldId id="256" r:id="rS1"/><p:sldId id="257" r:id="rS2"/></p:sldIdLst><p:sldSz cx="12192000" cy="6858000"/><p:notesSz cx="6858000" cy="9144000"/></p:presentation>"#)),
             ("ppt/_rels/presentation.xml.rels", format!(r#"{H}<Relationships xmlns="{PR}"><Relationship Id="rId1" Type="{R}/slideMaster" Target="slideMasters/slideMaster1.xml"/><Relationship Id="rId2" Type="{R}/theme" Target="theme/theme1.xml"/><Relationship Id="rS1" Type="{R}/slide" Target="slides/slide1.xml"/><Relationship Id="rS2" Type="{R}/slide" Target="slides/slide2.xml"/></Relationships>"#)),
-            ("ppt/theme/theme1.xml", include_str!("default_theme.xml").to_owned()),
+            ("ppt/theme/theme1.xml", include_str!("../crates/office-render/src/default_theme.xml").to_owned()),
             ("ppt/slideMasters/slideMaster1.xml", format!(r#"{H}<p:sldMaster {ns}><p:cSld><p:spTree>{tree}</p:spTree></p:cSld><p:clrMap bg1="lt1" tx1="dk1" bg2="lt2" tx2="dk2" accent1="accent1" accent2="accent2" accent3="accent3" accent4="accent4" accent5="accent5" accent6="accent6" hlink="hlink" folHlink="folHlink"/><p:sldLayoutIdLst><p:sldLayoutId id="2147483649" r:id="rId1"/></p:sldLayoutIdLst></p:sldMaster>"#)),
             ("ppt/slideMasters/_rels/slideMaster1.xml.rels", format!(r#"{H}<Relationships xmlns="{PR}"><Relationship Id="rId1" Type="{R}/slideLayout" Target="../slideLayouts/slideLayout1.xml"/><Relationship Id="rId2" Type="{R}/theme" Target="../theme/theme1.xml"/></Relationships>"#)),
             ("ppt/slideLayouts/slideLayout1.xml", format!(r#"{H}<p:sldLayout {ns} type="blank"><p:cSld><p:spTree>{tree}</p:spTree></p:cSld></p:sldLayout>"#)),
@@ -2199,7 +2229,7 @@ fn powerpoint_keys() {
 }
 ````
 
-### ファイル: `src/engine.rs`
+### ファイル: `crates/office-render/src/engine.rs`
 
 ````rust
 //! ファイルの読み込みと描画を担当するワーカースレッド。
@@ -2283,7 +2313,8 @@ pub enum Event {
 
 #[derive(Default)]
 struct Pending {
-    open: Option<PathBuf>,
+    open: Option<(u64, PathBuf)>,
+    close: bool,
     /// 最新の要求だけを残す。スクロール中の古い要求は描かずに捨てる。
     main: Option<(u64, Job)>,
     idle: VecDeque<(u64, Job)>,
@@ -2318,8 +2349,20 @@ impl Engine {
 
     pub fn open(&mut self, path: PathBuf) {
         self.generation += 1;
+        let generation = self.generation;
         self.post(|p| {
-            p.open = Some(path);
+            p.open = Some((generation, path));
+            p.main = None;
+            p.idle.clear();
+        });
+    }
+
+    /// 開いている資料を閉じて、メモリを空ける。以前の要求の結果は `is_current` が偽になる。
+    pub fn close(&mut self) {
+        self.generation += 1;
+        self.post(|p| {
+            p.close = true;
+            p.open = None;
             p.main = None;
             p.idle.clear();
         });
@@ -2375,6 +2418,9 @@ fn worker(shared: &(Mutex<Pending>, Condvar), tx: &Sender<(u64, Event)>, wake: &
                 if pending.quit {
                     return;
                 }
+                if std::mem::take(&mut pending.close) {
+                    document = None;
+                }
                 if let Some(path) = pending.open.take() {
                     break (Some(path), None);
                 }
@@ -2384,8 +2430,8 @@ fn worker(shared: &(Mutex<Pending>, Condvar), tx: &Sender<(u64, Event)>, wake: &
                 pending = shared.1.wait(pending).unwrap_or_else(PoisonError::into_inner);
             }
         };
-        let event = if let Some(path) = open {
-            generation += 1;
+        let event = if let Some((opened, path)) = open {
+            generation = opened;
             document = None;
             match guarded(|| open_document(&path)) {
                 Ok((opened, meta)) => {
@@ -2771,9 +2817,31 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<Image, String> {
     }
     Ok(Image { width: info.width as usize, height: info.height as usize, rgba })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    /// 閉じたあとに開いた資料の結果だけが、いまの資料のものとして届く。
+    #[test]
+    fn close_makes_earlier_results_stale() {
+        let mut engine = Engine::start(|| {});
+        let next = |engine: &Engine| engine.events.recv_timeout(Duration::from_secs(60)).unwrap();
+        engine.open("missing-1.xlsx".into());
+        let (first, event) = next(&engine);
+        assert!(engine.is_current(first) && matches!(event, Event::OpenFailed { .. }));
+        engine.close();
+        assert!(!engine.is_current(first));
+        engine.open("missing-2.xlsx".into());
+        let (second, event) = next(&engine);
+        assert!(engine.is_current(second));
+        assert!(matches!(event, Event::OpenFailed { path, .. } if path == Path::new("missing-2.xlsx")));
+    }
+}
 ````
 
-### ファイル: `src/drawings.rs`
+### ファイル: `crates/office-render/src/drawings.rs`
 
 ````rust
 //! Excelシート上の図形・テキストボックスを描くための補助。
@@ -3316,7 +3384,7 @@ fn build_deck(archive: &mut Archive, slides: &[String], links: &[Rel]) -> Option
 }
 ````
 
-### ファイル: `src/fonts.rs`
+### ファイル: `crates/office-render/src/fonts.rs`
 
 ````rust
 //! PCに入っているフォントを探して描画エンジンへ渡す。
@@ -3640,11 +3708,11 @@ mod tests {
 }
 ````
 
-### ファイル: `examples/render.rs`
+### ファイル: `crates/office-render/examples/render.rs`
 
 ````rust
-//! 画面なしで描画を確かめる: cargo run --example render -- 入力ファイル 出力フォルダ
-use office_peek::engine::*;
+//! 画面なしで描画を確かめる: cargo run -p office-render --example render -- 入力ファイル 出力フォルダ
+use office_render::engine::*;
 use std::time::Instant;
 
 fn main() {
@@ -3688,7 +3756,7 @@ fn main() {
 }
 ````
 
-### ファイル: `src/default_theme.xml`
+### ファイル: `crates/office-render/src/default_theme.xml`
 
 ````xml
 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -3696,6 +3764,32 @@ fn main() {
 ````
 
 ### ファイル: `LICENSE`
+
+````text
+MIT License
+
+Copyright (c) 2026 reOfficePeak contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+````
+
+### ファイル: `crates/office-render/LICENSE`
 
 ````text
 MIT License
@@ -3926,9 +4020,10 @@ Rust 1.95 以上 (https://rustup.rs) と Visual Studio Build Tools (C++) を入�
 ## 構成
 
 - `src/main.rs` 窓、操作、画面の描画 (egui)
-- `src/engine.rs` 読み込みと描画のスレッド、固定枠と結合セルの合成
-- `src/drawings.rs` Excel の図形・テキストボックスの描画
-- `src/fonts.rs` PC のフォント検索と代替
+- `crates/office-render/` 読み込みと描画の部品。画面のライブラリに依存せず、[reExplorer](https://github.com/reyo1ko/reExplorer) のプレビューでも使う
+  - `src/engine.rs` 読み込みと描画のスレッド、固定枠と結合セルの合成
+  - `src/drawings.rs` Excel の図形・テキストボックスの描画
+  - `src/fonts.rs` PC のフォント検索と代替
 - `src/tray.rs` タスクトレイ常駐 (`--tray`)
 - `src/ui_tests.rs` 画面の操作テスト
 - `build.rs` アイコンを描き、exe に埋め込む

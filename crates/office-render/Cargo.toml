@@ -1,0 +1,18 @@
+[package]
+name = "office-render"
+version = "0.1.0"
+edition = "2024"
+description = "xlsx / pptx を画像に描く部品。画面のライブラリには依存しない"
+license = "MIT"
+publish = false
+
+[dependencies]
+betteroffice-xlsx = { version = "=0.7.1", default-features = false, features = ["raster", "fonts"] }
+betteroffice-pptx = { version = "=0.7.1", default-features = false, features = ["raster", "fonts"] }
+png = "0.18"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+ttf-parser = "0.25"
+memmap2 = "0.9"
+unicode-normalization = "0.1"
+zip = { version = "8", default-features = false, features = ["deflate"] }
+roxmltree = "0.21"

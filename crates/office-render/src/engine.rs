@@ -79,7 +79,8 @@ pub enum Event {
 
 #[derive(Default)]
 struct Pending {
-    open: Option<PathBuf>,
+    open: Option<(u64, PathBuf)>,
+    close: bool,
     /// 最新の要求だけを残す。スクロール中の古い要求は描かずに捨てる。
     main: Option<(u64, Job)>,
     idle: VecDeque<(u64, Job)>,
@@ -114,8 +115,20 @@ impl Engine {
 
     pub fn open(&mut self, path: PathBuf) {
         self.generation += 1;
+        let generation = self.generation;
         self.post(|p| {
-            p.open = Some(path);
+            p.open = Some((generation, path));
+            p.main = None;
+            p.idle.clear();
+        });
+    }
+
+    /// 開いている資料を閉じて、メモリを空ける。以前の要求の結果は `is_current` が偽になる。
+    pub fn close(&mut self) {
+        self.generation += 1;
+        self.post(|p| {
+            p.close = true;
+            p.open = None;
             p.main = None;
             p.idle.clear();
         });
@@ -171,6 +184,9 @@ fn worker(shared: &(Mutex<Pending>, Condvar), tx: &Sender<(u64, Event)>, wake: &
                 if pending.quit {
                     return;
                 }
+                if std::mem::take(&mut pending.close) {
+                    document = None;
+                }
                 if let Some(path) = pending.open.take() {
                     break (Some(path), None);
                 }
@@ -180,8 +196,8 @@ fn worker(shared: &(Mutex<Pending>, Condvar), tx: &Sender<(u64, Event)>, wake: &
                 pending = shared.1.wait(pending).unwrap_or_else(PoisonError::into_inner);
             }
         };
-        let event = if let Some(path) = open {
-            generation += 1;
+        let event = if let Some((opened, path)) = open {
+            generation = opened;
             document = None;
             match guarded(|| open_document(&path)) {
                 Ok((opened, meta)) => {
@@ -566,4 +582,26 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<Image, String> {
         return Err("描画結果の形式が想定外です".into());
     }
     Ok(Image { width: info.width as usize, height: info.height as usize, rgba })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    /// 閉じたあとに開いた資料の結果だけが、いまの資料のものとして届く。
+    #[test]
+    fn close_makes_earlier_results_stale() {
+        let mut engine = Engine::start(|| {});
+        let next = |engine: &Engine| engine.events.recv_timeout(Duration::from_secs(60)).unwrap();
+        engine.open("missing-1.xlsx".into());
+        let (first, event) = next(&engine);
+        assert!(engine.is_current(first) && matches!(event, Event::OpenFailed { .. }));
+        engine.close();
+        assert!(!engine.is_current(first));
+        engine.open("missing-2.xlsx".into());
+        let (second, event) = next(&engine);
+        assert!(engine.is_current(second));
+        assert!(matches!(event, Event::OpenFailed { path, .. } if path == Path::new("missing-2.xlsx")));
+    }
 }

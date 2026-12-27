@@ -1,3 +1,8 @@
+[workspace]
+members = [".", "crates/office-render"]
+default-members = [".", "crates/office-render"]
+resolver = "3"
+
 [package]
 name = "office-peek"
 version = "0.1.1"
@@ -7,18 +12,13 @@ license = "MIT"
 publish = false
 
 [dependencies]
-betteroffice-xlsx = { version = "=0.7.1", default-features = false, features = ["raster", "fonts"] }
-betteroffice-pptx = { version = "=0.7.1", default-features = false, features = ["raster", "fonts"] }
+# 読み込みと描画。reExplorer のプレビューとも共用する
+office-render = { path = "crates/office-render" }
 eframe = { version = "0.38.1", default-features = false, features = ["glow", "x11"] }
-png = "0.18"
-chrono = { version = "0.4", default-features = false, features = ["clock"] }
-ttf-parser = "0.25"
-memmap2 = "0.9"
-unicode-normalization = "0.1"
-zip = { version = "8", default-features = false, features = ["deflate"] }
-roxmltree = "0.21"
 
 [dev-dependencies]
+png = "0.18"
+zip = { version = "8", default-features = false, features = ["deflate"] }
 # 窓を出さずに画面の操作と描画を確かめる(src/ui_tests.rs)
 egui_kittest = { version = "0.38.1", features = ["eframe", "wgpu"] }
 
