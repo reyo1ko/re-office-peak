@@ -1,6 +1,6 @@
 # Office Peek 仕様書
 
-- 対象: Office Peek 0.1.2（試作版、2026-12-24 ビルド。2026-12-27 にアイコン、画面の操作テスト、小さな待ち受けの窓、タスクトレイ常駐を追加。0.1.1 でアイコンに「re」シリーズ共通の印を追加。0.1.2 で描画部分を共通部品 office-render に分け、exe からビルドした PC のユーザー名を除去。2026-12-28 にパスワード付きファイル、旧形式の .xls / .ppt、PDF に対応（版は 0.1.2 のまま、未配布））
+- 対象: Office Peek 0.1.3（試作版、2026-12-24 ビルド。2026-12-27 にアイコン、画面の操作テスト、小さな待ち受けの窓、タスクトレイ常駐を追加。0.1.1 でアイコンに「re」シリーズ共通の印を追加。0.1.2 で描画部分を共通部品 office-render に分け、exe からビルドした PC のユーザー名を除去。0.1.3 でパスワード付きファイル、旧形式の .xls / .ppt、PDF に対応）
 - 内容: Excel（xlsx / xls）、PowerPoint（pptx / ppt）、PDF を表示するだけの Windows 用ビューア。Rust 製、exe 1個で動作
 - この文書だけで同じものを作り直せるよう、付録に全ソースを収録している
 
@@ -37,7 +37,7 @@
 | OS | Windows 10 / 11（64bit） |
 | インストール | 不要。Windows 標準の DLL だけを使う |
 | 画面描画 | 最初に wgpu（DirectX 12 など）で開き、失敗したら OpenGL（glow）で開き直す |
-| 配布サイズ | PDF・旧形式の対応後は exe 約56MB（8.1 の方法で 55,535,616 バイト、未配布）。0.1.2 の配布物は exe 約39MB（8.2 の方法で 38,750,720 バイト。8.1 の方法では 40,824,320 バイト）、zip 約16MB（`dist\office-peek-0.1.2-windows-x64.zip`。exe、README.md、LICENSE、THIRD-PARTY-LICENSES.txt を同じ名前のフォルダに入れたもの。作り方は 8.3） |
+| 配布サイズ | exe 約56MB（8.1 の方法で 55,507,456 バイト）、zip 約22MB（`dist\office-peek-0.1.3-windows-x64.zip`、22,398,876 バイト。exe、README.md、LICENSE、THIRD-PARTY-LICENSES.txt を同じ名前のフォルダに入れたもの。作り方は 8.3）。0.1.2 までは PDF・旧形式の部品がなく exe 約39MB |
 | 署名 | なし（SmartScreen の警告が出ることがある） |
 
 ## 3. 起動とファイルを開く動作
@@ -459,9 +459,9 @@ resolver = "3"
 
 [package]
 name = "office-peek"
-version = "0.1.2"
+version = "0.1.3"
 edition = "2024"
-description = "xlsx / pptx viewer (view only)"
+description = "xlsx / xls / pptx / ppt / PDF viewer (view only)"
 license = "MIT"
 publish = false
 
@@ -4913,7 +4913,7 @@ Excel (xlsx / xls)、PowerPoint (pptx / ppt)、PDF を表示するだけの、�
 
 ## ダウンロード
 
-Releases から `office-peek-0.1.2-windows-x64.zip` を取り、好きな場所に展開して
+Releases から `office-peek-0.1.3-windows-x64.zip` を取り、好きな場所に展開して
 `office-peek.exe` を起動します。Windows 10 / 11 (64bit) 用です。
 
 ## 使い方

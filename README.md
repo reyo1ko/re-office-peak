@@ -5,7 +5,7 @@ Excel (xlsx / xls)、PowerPoint (pptx / ppt)、PDF を表示するだけの、�
 
 ## ダウンロード
 
-Releases から `office-peek-0.1.2-windows-x64.zip` を取り、好きな場所に展開して
+Releases から `office-peek-0.1.3-windows-x64.zip` を取り、好きな場所に展開して
 `office-peek.exe` を起動します。Windows 10 / 11 (64bit) 用です。
 
 ## 使い方
