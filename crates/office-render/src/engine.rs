@@ -6,13 +6,14 @@ use std::io::Cursor;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::sync::{Arc, Condvar, Mutex, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, OnceLock, PoisonError};
 
 use betteroffice_pptx as pptx;
 use betteroffice_xlsx as xlsx;
 
 use crate::drawings::{Archive, Parts, SheetShapes};
 use crate::fonts::SystemFonts;
+use crate::pdf::PdfDocument;
 
 /// 1スライド/1画面あたりの描画上限(各辺px)。
 const MAX_SIDE: f32 = 4096.0;
@@ -72,14 +73,15 @@ pub enum Job {
 
 pub enum Event {
     Opened { path: PathBuf, meta: Meta },
-    OpenFailed { path: PathBuf, message: String },
+    /// `needs_password` はパスワードを入れれば開けるかもしれないとき(入力欄を出す)。
+    OpenFailed { path: PathBuf, message: String, needs_password: bool },
     Rendered { job: Job, image: Image, tracks: Tracks, notes: Vec<String> },
     RenderFailed { job: Job, message: String },
 }
 
 #[derive(Default)]
 struct Pending {
-    open: Option<(u64, PathBuf)>,
+    open: Option<(u64, PathBuf, Option<String>)>,
     close: bool,
     /// 最新の要求だけを残す。スクロール中の古い要求は描かずに捨てる。
     main: Option<(u64, Job)>,
@@ -114,10 +116,19 @@ impl Engine {
     }
 
     pub fn open(&mut self, path: PathBuf) {
+        self.open_with(path, None);
+    }
+
+    /// パスワード付きのファイルを、そのパスワードで開く。
+    pub fn open_with_password(&mut self, path: PathBuf, password: String) {
+        self.open_with(path, Some(password));
+    }
+
+    fn open_with(&mut self, path: PathBuf, password: Option<String>) {
         self.generation += 1;
         let generation = self.generation;
         self.post(|p| {
-            p.open = Some((generation, path));
+            p.open = Some((generation, path, password));
             p.main = None;
             p.idle.clear();
         });
@@ -171,6 +182,8 @@ pub struct Book {
 pub enum Document {
     Book(Box<Book>),
     Deck(Box<pptx::Presentation>),
+    /// PDF はページをスライドとして見せる(`Meta::Deck`)。
+    Pdf(Box<PdfDocument>),
 }
 
 fn worker(shared: &(Mutex<Pending>, Condvar), tx: &Sender<(u64, Event)>, wake: &dyn Fn()) {
@@ -196,15 +209,17 @@ fn worker(shared: &(Mutex<Pending>, Condvar), tx: &Sender<(u64, Event)>, wake: &
                 pending = shared.1.wait(pending).unwrap_or_else(PoisonError::into_inner);
             }
         };
-        let event = if let Some((opened, path)) = open {
+        let event = if let Some((opened, path, password)) = open {
             generation = opened;
             document = None;
-            match guarded(|| open_document(&path)) {
+            let result = catch_unwind(AssertUnwindSafe(|| open_document_with_password(&path, password.as_deref())))
+                .unwrap_or_else(|_| Err(OpenError::from("このファイルの処理中に内部エラーが起きました".to_string())));
+            match result {
                 Ok((opened, meta)) => {
                     document = Some(opened);
                     Event::Opened { path, meta }
                 }
-                Err(message) => Event::OpenFailed { path, message },
+                Err(e) => Event::OpenFailed { path, message: e.message, needs_password: e.needs_password },
             }
         } else if let (Some((_, job)), Some(document)) = (job, &document) {
             match guarded(|| render(document, job)) {
@@ -223,9 +238,15 @@ fn worker(shared: &(Mutex<Pending>, Condvar), tx: &Sender<(u64, Event)>, wake: &
 
 /// 描画エンジンの既定フォントを、このPCのフォントにする。ファイルを開く前に呼ぶ。
 pub fn use_system_fonts() {
-    let source = pptx::fonts::FontSource::Provider(Arc::new(SystemFonts::scan()));
+    let source = pptx::fonts::FontSource::Provider(system_fonts());
     // 2回目以降の呼び出しは無視される(最初の設定のまま)。
     let _ = pptx::fonts::set_default_font_source(source);
+}
+
+/// このPCのフォントの一覧。最初に使うときに一度だけ調べる。
+fn system_fonts() -> Arc<SystemFonts> {
+    static FONTS: OnceLock<Arc<SystemFonts>> = OnceLock::new();
+    FONTS.get_or_init(|| Arc::new(SystemFonts::scan())).clone()
 }
 
 /// 壊れたファイルでエンジンがpanicしても、アプリは落とさずメッセージにする。
@@ -234,21 +255,132 @@ fn guarded<T>(work: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
         .unwrap_or_else(|_| Err("このファイルの処理中に内部エラーが起きました".into()))
 }
 
-pub fn open_document(path: &Path) -> Result<(Document, Meta), String> {
-    let bytes = std::fs::read(path).map_err(|e| format!("ファイルを読めません: {e}"))?;
-    if bytes.starts_with(&[0xD0, 0xCF, 0x11, 0xE0]) {
-        return Err("パスワード付きのファイルか、旧形式(.xls / .ppt)のため開けません".into());
+/// 開けなかった理由。
+#[derive(Debug)]
+pub struct OpenError {
+    pub message: String,
+    /// パスワードを入れれば開けるかもしれない。
+    pub needs_password: bool,
+}
+
+impl From<String> for OpenError {
+    fn from(message: String) -> Self {
+        Self { message, needs_password: false }
     }
-    let mut archive = zip::ZipArchive::new(Cursor::new(bytes.as_slice()))
-        .map_err(|_| "Excel / PowerPoint のファイルではないか、壊れています".to_string())?;
+}
+
+impl From<&str> for OpenError {
+    fn from(message: &str) -> Self {
+        message.to_string().into()
+    }
+}
+
+/// 旧形式(.xls / .ppt)とパスワード付きの Office ファイルの入れ物(複合ファイル)の印。
+const COMPOUND: [u8; 4] = [0xD0, 0xCF, 0x11, 0xE0];
+
+const NOT_SUPPORTED: &str = "Excel / PowerPoint / PDF のファイルではないか、壊れています";
+
+/// 読み取り専用で保存された Office ファイルに使われる既定のパスワード。
+/// パスワードが渡されていないときに黙って試す。
+const DEFAULT_PASSWORD: &str = "VelvetSweatshop";
+
+pub fn open_document(path: &Path) -> Result<(Document, Meta), String> {
+    open_document_with_password(path, None).map_err(|e| e.message)
+}
+
+/// パスワード付きのファイルも開ける `open_document`。
+pub fn open_document_with_password(path: &Path, password: Option<&str>) -> Result<(Document, Meta), OpenError> {
+    let bytes = std::fs::read(path).map_err(|e| format!("ファイルを読めません: {e}"))?;
+    // 先頭に余計なものが付いた PDF もあるので、最初の1KBの中を探す
+    if bytes[..bytes.len().min(1024)].windows(5).any(|w| w == b"%PDF-") {
+        return open_pdf(bytes, password);
+    }
+    if bytes.starts_with(&COMPOUND) {
+        return open_compound(&bytes, password);
+    }
+    Ok(open_package(&bytes)?)
+}
+
+/// .xlsx / .pptx(zip)を開く。
+fn open_package(bytes: &[u8]) -> Result<(Document, Meta), String> {
+    let mut archive = zip::ZipArchive::new(Cursor::new(bytes))
+        .map_err(|_| NOT_SUPPORTED.to_string())?;
     if archive.file_names().any(|n| n.starts_with("xl/")) {
-        open_book(&bytes, &mut archive)
+        open_book(bytes, &mut archive)
     } else if archive.file_names().any(|n| n.starts_with("ppt/")) {
         let copy = crate::drawings::familiar_deck(&mut archive);
-        open_deck(copy.as_deref().unwrap_or(&bytes))
+        open_deck(copy.as_deref().unwrap_or(bytes))
     } else {
-        Err("対応しているのは .xlsx と .pptx だけです".into())
+        Err("対応しているのは Excel(.xlsx / .xls)、PowerPoint(.pptx / .ppt)、PDF です".into())
     }
+}
+
+/// パスワード付きの .xlsx / .pptx と、旧形式の .xls / .ppt を開く。
+/// 旧形式は .xlsx / .pptx に直してから、いつもの道筋で開く。
+fn open_compound(bytes: &[u8], password: Option<&str>) -> Result<(Document, Meta), OpenError> {
+    use gridcraft_xlsx::Format;
+    match gridcraft_xlsx::sniff(bytes) {
+        Format::Encrypted => {
+            let plain = unlock(bytes, password)?;
+            if plain.starts_with(&COMPOUND) {
+                return Err("暗号を解いた中身が読めません".into());
+            }
+            Ok(open_package(&plain)?)
+        }
+        Format::Xls => {
+            let (book, _) = gridcraft_xlsx::read_xls(bytes).map_err(|e| {
+                if e.to_string().contains("password-protected") {
+                    "パスワード付きの旧形式 Excel(.xls)には対応していません。Excel で .xlsx に保存し直すと開けます"
+                        .to_string()
+                } else {
+                    format!("旧形式の Excel ファイル(.xls)を開けません: {e}")
+                }
+            })?;
+            let converted = gridcraft_xlsx::write_xlsx(&book)
+                .map_err(|e| format!("旧形式の Excel ファイル(.xls)を変換できません: {e}"))?;
+            Ok(open_package(&converted)?)
+        }
+        _ if ppt::sniff(bytes) => {
+            let deck = ppt::import(bytes).map_err(|e| match e {
+                ppt::PptError::Encrypted => {
+                    "パスワード付きの旧形式 PowerPoint(.ppt)には対応していません。PowerPoint で .pptx に保存し直すと開けます"
+                        .to_string()
+                }
+                ppt::PptError::TooOld => "PowerPoint 95 以前のファイルには対応していません".to_string(),
+                e => format!("旧形式の PowerPoint ファイル(.ppt)を開けません: {e}"),
+            })?;
+            let converted = deckcraft_pptx::export(&deck)
+                .map_err(|e| format!("旧形式の PowerPoint ファイル(.ppt)を変換できません: {e}"))?;
+            Ok(open_package(&converted)?)
+        }
+        // Word(.doc)などの旧形式や、壊れたファイル
+        _ => Err(NOT_SUPPORTED.into()),
+    }
+}
+
+/// パスワード付きの .xlsx / .pptx の暗号を解く。
+fn unlock(bytes: &[u8], password: Option<&str>) -> Result<Vec<u8>, OpenError> {
+    use gridcraft_xlsx::DecryptError;
+    match gridcraft_xlsx::decrypt(bytes, password.unwrap_or(DEFAULT_PASSWORD)) {
+        Ok(plain) => Ok(plain),
+        Err(DecryptError::WrongPassword) => Err(OpenError {
+            message: if password.is_some() { "パスワードが違います" } else { "パスワードがかかっています" }.into(),
+            needs_password: true,
+        }),
+        Err(DecryptError::Unsupported(scheme)) => {
+            Err(format!("このファイルの暗号化方式({scheme})には対応していません").into())
+        }
+        Err(e) => Err(format!("暗号化されたファイルが壊れています: {e}").into()),
+    }
+}
+
+fn open_pdf(bytes: Vec<u8>, password: Option<&str>) -> Result<(Document, Meta), OpenError> {
+    let pdf = PdfDocument::open(bytes, password, system_fonts())
+        .map_err(|e| OpenError { message: e.message, needs_password: e.locked })?;
+    let slides = vec![SlideMeta { hidden: false }; pdf.pages()];
+    // ページの大きさがまちまちでも、全体の縦横比は1ページ目に合わせる
+    let (width, height) = pdf.page_size(0).unwrap_or((794.0, 1123.0));
+    Ok((Document::Pdf(Box::new(pdf)), Meta::Deck { slides, width, height }))
 }
 
 fn open_book(bytes: &[u8], archive: &mut Archive) -> Result<(Document, Meta), String> {
@@ -360,6 +492,12 @@ pub fn render(document: &Document, job: Job) -> Result<Rendered, String> {
     match (document, job) {
         (Document::Book(book), Job::Sheet(view)) => render_sheet(book, view),
         (Document::Deck(deck), Job::Slide { index, scale }) => render_slide(deck, index, scale),
+        (Document::Pdf(pdf), Job::Slide { index, scale }) => {
+            let (width, height, rgba, notes) = pdf
+                .render(index, scale, MAX_SIDE)
+                .ok_or_else(|| format!("{}ページ目を描画できません", index + 1))?;
+            Ok((Image { width, height, rgba }, Tracks::default(), notes))
+        }
         _ => Err("表示対象が切り替わりました".into()),
     }
 }

@@ -43,6 +43,11 @@ def license_files(package):
     for path in sorted(root.iterdir()):
         if path.is_file() and path.name.lower().startswith(NAMES) and path not in found:
             found.append(path)
+    # 組み込みのフォントなどに付いたライセンス(例: hayro-font の assets/LICENSE_FOXIT)
+    for folder in sorted(p for p in root.iterdir() if p.is_dir() and p.name not in ("src", "tests", "benches", "examples", "target")):
+        for path in sorted(folder.iterdir()):
+            if path.is_file() and path.name.lower().startswith(NAMES) and path.suffix != ".rs":
+                found.append(path)
     return found
 
 
@@ -92,7 +97,8 @@ def main():
             lines.append("")
             continue
         for f in files:
-            lines += ["", f"--- {f.name} ---", f.read_text(encoding="utf-8", errors="replace").rstrip()]
+            name = f.relative_to(pathlib.Path(p["manifest_path"]).parent).as_posix()
+            lines += ["", f"--- {name} ---", f.read_text(encoding="utf-8", errors="replace").rstrip()]
         lines.append("")
     # Apache License 2.0 の全文。依存クレートの LICENSE-APACHE から取る
     apache = next(

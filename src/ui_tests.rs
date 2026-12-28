@@ -4,6 +4,8 @@
 //! 環境変数 `OFFICE_PEEK_SHOTS` に既存のフォルダを指定すると、各場面の画面を GPU で
 //! 描いて PNG で書き出す(これも画面には出ない)。
 //! 試すファイルは、仕様書に全ソースを収められるよう、テストの中でコードから作る。
+//! ただし旧形式・パスワード付き・PDF は Office で作った見本を使う
+//! (crates/office-render/tests/fixtures、scripts/make_fixtures.ps1 で作り直せる)。
 
 use std::fs::File;
 use std::io::Write;
@@ -117,16 +119,22 @@ fn samples() -> &'static Path {
         write_book(&dir.join("book.xlsx"));
         write_deck(&dir.join("deck.pptx"));
         std::fs::write(dir.join("broken.xlsx"), b"not a zip file").unwrap();
+        // 旧形式の入れ物の印だけがあり、中身は Excel でも PowerPoint でもない
         let mut legacy = vec![0xD0, 0xCF, 0x11, 0xE0];
         legacy.resize(512, 0);
-        std::fs::write(dir.join("legacy.xls"), legacy).unwrap();
+        std::fs::write(dir.join("legacy.doc"), legacy).unwrap();
         write_zip(&dir.join("other.xlsx"), &[("readme.txt", "zip だが Office ではない".into())]);
         dir
     })
 }
 
 fn sample(name: &str) -> PathBuf {
-    samples().join(name)
+    let made = samples().join(name);
+    if made.exists() {
+        return made;
+    }
+    // Office で作った見本。パスワードはすべて「peek」
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("crates/office-render/tests/fixtures").join(name)
 }
 
 // ------------------------------------------------------------ 動かす道具
@@ -169,7 +177,7 @@ fn settled(app: &App) -> bool {
             deck.thumbs.len() == deck.slides.len()
                 && deck.asked.is_some_and(|(index, scale)| deck.large.get(&index).is_some_and(|s| s.scale == scale))
         }
-        View::Empty | View::Failed(_) => true,
+        View::Empty | View::Failed(_) | View::Locked(_) => true,
     }
 }
 
@@ -265,6 +273,20 @@ fn deck<'h>(h: &'h Harness<'_, App>) -> &'h super::Deck {
     }
 }
 
+fn locked<'h>(h: &'h Harness<'_, App>) -> &'h super::Locked {
+    match &h.state().view {
+        View::Locked(locked) => locked,
+        _ => panic!("パスワードの入力欄を出していません"),
+    }
+}
+
+/// 入力欄にパスワードを打って Enter を押す。
+fn enter_password(h: &mut Harness<'_, App>, password: &str) {
+    h.event(Event::Text(password.into()));
+    h.step();
+    press(h, Key::Enter);
+}
+
 fn failed<'h>(h: &'h Harness<'_, App>) -> &'h str {
     match &h.state().view {
         View::Failed(message) => message,
@@ -320,7 +342,7 @@ fn drag_and_drop() {
 
     // 複数なら最初の1つだけ
     drop_files(&mut h, &["broken.xlsx", "book.xlsx"]);
-    assert_eq!(failed(&h), "Excel / PowerPoint のファイルではないか、壊れています");
+    assert_eq!(failed(&h), "Excel / PowerPoint / PDF のファイルではないか、壊れています");
     assert_eq!(h.state().title, "broken.xlsx");
 
     // エラーの後でも開ける
@@ -331,17 +353,84 @@ fn drag_and_drop() {
 #[test]
 fn error_messages() {
     for (name, expected) in [
-        ("broken.xlsx", "Excel / PowerPoint のファイルではないか、壊れています"),
-        ("legacy.xls", "パスワード付きのファイルか、旧形式(.xls / .ppt)のため開けません"),
-        ("other.xlsx", "対応しているのは .xlsx と .pptx だけです"),
+        ("broken.xlsx", "Excel / PowerPoint / PDF のファイルではないか、壊れています"),
+        ("legacy.doc", "Excel / PowerPoint / PDF のファイルではないか、壊れています"),
+        ("other.xlsx", "対応しているのは Excel(.xlsx / .xls)、PowerPoint(.pptx / .ppt)、PDF です"),
     ] {
         let mut h = start(Some(sample(name)));
         settle(&mut h);
         assert_eq!(failed(&h), expected, "{name}");
     }
-    let mut h = start(Some(sample("legacy.xls")));
+    let mut h = start(Some(sample("locked.xls")));
     settle(&mut h);
-    shot(&mut h, "04_error_legacy");
+    assert!(failed(&h).starts_with("パスワード付きの旧形式 Excel(.xls)には対応していません"));
+    shot(&mut h, "04_error_locked_xls");
+}
+
+#[test]
+fn passwords() {
+    // 待ち受けの小さな窓にパスワード付きのファイルを落とす
+    let mut h = start(None);
+    settle(&mut h);
+    drop_files(&mut h, &["locked.xlsx"]);
+    assert_eq!(locked(&h).reason, "パスワードがかかっています");
+    assert_eq!(window_size(&h), super::COMPACT_SIZE);
+    shot(&mut h, "05_password_compact");
+
+    // 違うパスワードなら、もう一度聞く(打った文字は残さない)
+    enter_password(&mut h, "nope");
+    assert_eq!(locked(&h).reason, "パスワードが違います");
+    assert!(locked(&h).password.is_empty());
+    shot(&mut h, "06_password_wrong");
+
+    // 空のまま Enter では何もしない
+    press(&mut h, Key::Enter);
+    assert_eq!(locked(&h).reason, "パスワードが違います");
+
+    // 正しいパスワードで開き、窓を広げる
+    enter_password(&mut h, "peek");
+    assert_eq!(book(&h).sheets.len(), 2);
+    assert_eq!(window_size(&h), super::FULL_SIZE);
+
+    // 大きな窓では「開く」ボタンでも開ける
+    drop_files(&mut h, &["locked.pptx"]);
+    assert_eq!(locked(&h).reason, "パスワードがかかっています");
+    shot(&mut h, "07_password_full");
+    h.event(Event::Text("peek".into()));
+    h.step();
+    h.get_by_label("開く").click();
+    settle(&mut h);
+    assert_eq!(deck(&h).slides.len(), 2);
+}
+
+#[test]
+fn legacy_files_and_pdf() {
+    let mut h = start(Some(sample("book.xls")));
+    settle(&mut h);
+    let names: Vec<_> = book(&h).sheets.iter().map(|s| s.name.clone()).collect();
+    assert_eq!(names, ["売上", "メモ"]);
+    shot(&mut h, "30_xls");
+
+    drop_files(&mut h, &["deck.ppt"]);
+    assert_eq!(deck(&h).slides.len(), 2);
+    press(&mut h, Key::ArrowRight);
+    assert_eq!(deck(&h).index, 1);
+    shot(&mut h, "31_ppt");
+
+    // PDF はページをスライドのように送る。A4縦
+    drop_files(&mut h, &["doc.pdf"]);
+    let size = deck(&h).size;
+    assert!(size.y > size.x * 1.4, "{size:?}");
+    assert_eq!(deck(&h).slides.len(), 2);
+    shot(&mut h, "32_pdf");
+    press(&mut h, Key::End);
+    assert_eq!(deck(&h).index, 1);
+    assert!(deck(&h).odd_sizes.is_empty());
+
+    drop_files(&mut h, &["locked.pdf"]);
+    enter_password(&mut h, "peek");
+    assert_eq!(deck(&h).slides.len(), 1);
+    shot(&mut h, "33_locked_pdf");
 }
 
 #[test]

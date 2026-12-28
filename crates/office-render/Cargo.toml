@@ -16,3 +16,10 @@ memmap2 = "0.9"
 unicode-normalization = "0.1"
 zip = { version = "8", default-features = false, features = ["deflate"] }
 roxmltree = "0.21"
+# PDF を描く
+hayro = "0.10"
+# パスワード付きの xlsx / pptx を解く、.xls を xlsx に直す
+gridcraft-xlsx = { package = "xxun-gridcraft-xlsx", version = "=0.7.0" }
+# .ppt を pptx に直す
+ppt = { package = "xxun-ppt", version = "=0.7.0" }
+deckcraft-pptx = { package = "xxun-deckcraft-pptx", version = "=0.7.0" }

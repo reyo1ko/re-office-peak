@@ -104,8 +104,8 @@ impl SystemFonts {
                 let mut names: Vec<String> = face
                     .names()
                     .into_iter()
-                    // 1: ファミリー名, 4: フルネーム, 16: 上位ファミリー名
-                    .filter(|n| matches!(n.name_id, 1 | 4 | 16))
+                    // 1: ファミリー名, 4: フルネーム, 6: PostScript名(PDFが使う), 16: 上位ファミリー名
+                    .filter(|n| matches!(n.name_id, 1 | 4 | 6 | 16))
                     .filter_map(|n| n.to_string())
                     .map(|n| normalize(&n))
                     .filter(|n| !n.is_empty())
@@ -151,6 +151,27 @@ impl SystemFonts {
         families
             .iter()
             .find_map(|family| self.handle(family, family, bold, italic))
+    }
+
+    /// 書体名から、フォントファイルとその中の番号を返す(PDFの描画用)。
+    pub fn locate(&self, family: &str, bold: bool, italic: bool) -> Option<(PathBuf, u32)> {
+        let face = self.find(family, bold, italic)?;
+        Some((face.path.clone(), face.index))
+    }
+
+    /// 日本語の代わりの書体(明朝・等幅・ゴシックの順に選ぶ)と、その名前。
+    pub fn locate_japanese(&self, serif: bool, mono: bool, bold: bool) -> Option<(PathBuf, u32, &'static str)> {
+        let families = if mono {
+            MONO_JP
+        } else if serif {
+            SERIF_JP
+        } else {
+            SANS_JP
+        };
+        families.iter().chain(SANS_JP).find_map(|family| {
+            let (path, index) = self.locate(family, bold, false)?;
+            Some((path, index, *family))
+        })
     }
 }
 

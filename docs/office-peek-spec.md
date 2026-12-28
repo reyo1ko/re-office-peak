@@ -1,7 +1,7 @@
 # Office Peek 仕様書
 
-- 対象: Office Peek 0.1.2（試作版、2026-12-24 ビルド。2026-12-27 にアイコン、画面の操作テスト、小さな待ち受けの窓、タスクトレイ常駐を追加。0.1.1 でアイコンに「re」シリーズ共通の印を追加。0.1.2 で描画部分を共通部品 office-render に分け、exe からビルドした PC のユーザー名を除去）
-- 内容: xlsx / pptx を表示するだけの Windows 用ビューア。Rust 製、exe 1個で動作
+- 対象: Office Peek 0.1.2（試作版、2026-12-24 ビルド。2026-12-27 にアイコン、画面の操作テスト、小さな待ち受けの窓、タスクトレイ常駐を追加。0.1.1 でアイコンに「re」シリーズ共通の印を追加。0.1.2 で描画部分を共通部品 office-render に分け、exe からビルドした PC のユーザー名を除去。2026-12-28 にパスワード付きファイル、旧形式の .xls / .ppt、PDF に対応（版は 0.1.2 のまま、未配布））
+- 内容: Excel（xlsx / xls）、PowerPoint（pptx / ppt）、PDF を表示するだけの Windows 用ビューア。Rust 製、exe 1個で動作
 - この文書だけで同じものを作り直せるよう、付録に全ソースを収録している
 
 ## 0. この文書の使い方（作り直しを頼まれた人・AI へ）
@@ -20,6 +20,9 @@
 
 ### やること
 - `.xlsx` と `.pptx` の表示
+- 旧形式の `.xls` と `.ppt` の表示（メモリ上で xlsx / pptx に変換してから表示する）
+- PDF の表示（ページをスライドと同じ画面で見る）
+- パスワード付きの xlsx / pptx / PDF を、入力したパスワードで開く（パスワードは保存しない）
 - ファイルのドラッグ&ドロップ、または起動引数で開く
 
 ### やらないこと
@@ -34,7 +37,7 @@
 | OS | Windows 10 / 11（64bit） |
 | インストール | 不要。Windows 標準の DLL だけを使う |
 | 画面描画 | 最初に wgpu（DirectX 12 など）で開き、失敗したら OpenGL（glow）で開き直す |
-| 配布サイズ | exe 約39MB（8.2 の方法で 38,750,720 バイト。8.1 の方法では 40,824,320 バイト）、zip 約16MB（`dist\office-peek-0.1.2-windows-x64.zip`。exe、README.md、LICENSE、THIRD-PARTY-LICENSES.txt を同じ名前のフォルダに入れたもの。作り方は 8.3） |
+| 配布サイズ | PDF・旧形式の対応後は exe 約56MB（8.1 の方法で 55,535,616 バイト、未配布）。0.1.2 の配布物は exe 約39MB（8.2 の方法で 38,750,720 バイト。8.1 の方法では 40,824,320 バイト）、zip 約16MB（`dist\office-peek-0.1.2-windows-x64.zip`。exe、README.md、LICENSE、THIRD-PARTY-LICENSES.txt を同じ名前のフォルダに入れたもの。作り方は 8.3） |
 | 署名 | なし（SmartScreen の警告が出ることがある） |
 
 ## 3. 起動とファイルを開く動作
@@ -48,7 +51,11 @@
 | 何度も起動 | 起動した数だけ独立した窓（プロセス）が開く |
 
 - ファイルは最初に全部メモリへ読み込む。以後、元ファイルには触れない。
-- 種類は拡張子ではなく中身で判定する。ZIP 内に `xl/` があれば Excel、`ppt/` があれば PowerPoint。
+- 種類は拡張子ではなく中身で判定する。
+  - 先頭 1KB に `%PDF-` があれば PDF。
+  - 先頭が `D0 CF 11 E0`（複合ファイル）なら、中身で次の3つに分ける: `EncryptedPackage` があればパスワード付きの xlsx / pptx（暗号を解いて ZIP として開き直す）、Excel 97-2003 の Workbook があれば .xls（xlsx に変換）、PowerPoint 97-2003 なら .ppt（pptx に変換）。
+  - それ以外は ZIP として開き、`xl/` があれば Excel、`ppt/` があれば PowerPoint。
+- パスワード: 最初はパスワードなしで開く。パスワード付きの xlsx / pptx には、まず Excel の既定のパスワード「VelvetSweatshop」（読み取り専用で保存したファイルに使われる）を黙って試す。それでも開けなければ、パスワードの入力欄を出す（4.1）。入力したパスワードは、開き直す1回だけに使い、画面にも残さない。
 - 窓のタイトルは `ファイル名 - reOfficePeak`。ファイルがなければ `reOfficePeak`。（exe の名前と、ファイルの説明「Office Peek」は変えない）
 
 ### エラー表示（見出しは「開けませんでした」）
@@ -56,9 +63,16 @@
 | 状況 | 文言 |
 |---|---|
 | 読み込み失敗 | ファイルを読めません: （理由） |
-| 先頭が `D0 CF 11 E0` | パスワード付きのファイルか、旧形式(.xls / .ppt)のため開けません |
-| ZIP でない・破損 | Excel / PowerPoint のファイルではないか、壊れています |
-| ZIP だが対象外 | 対応しているのは .xlsx と .pptx だけです |
+| ZIP でない・破損、Word（.doc）など対象外の複合ファイル | Excel / PowerPoint / PDF のファイルではないか、壊れています |
+| ZIP だが対象外 | 対応しているのは Excel(.xlsx / .xls)、PowerPoint(.pptx / .ppt)、PDF です |
+| パスワード付きの .xls | パスワード付きの旧形式 Excel(.xls)には対応していません。Excel で .xlsx に保存し直すと開けます |
+| パスワード付きの .ppt | パスワード付きの旧形式 PowerPoint(.ppt)には対応していません。PowerPoint で .pptx に保存し直すと開けます |
+| PowerPoint 95 以前の .ppt | PowerPoint 95 以前のファイルには対応していません |
+| .xls / .ppt の解析・変換失敗 | 旧形式の Excel ファイル(.xls)を開けません: （理由）など |
+| 暗号化方式が未対応 | このファイルの暗号化方式（方式名）には対応していません / このPDFの暗号化方式には対応していません |
+| 暗号化部分の破損 | 暗号化されたファイルが壊れています: （理由） |
+| PDF の破損 | PDFファイルが壊れているため開けません |
+| PDF にページがない | ページが1枚もありません |
 | Excel の解析失敗 | Excelファイルを開けません: （理由） |
 | PowerPoint の解析失敗 | PowerPointファイルを開けません: （理由） |
 | 表示できるシートがない | 表示できるシートがありません |
@@ -66,6 +80,8 @@
 | エンジンの内部異常（panic） | このファイルの処理中に内部エラーが起きました（アプリは落とさない） |
 
 開いた後の描画失敗は、下端のバーに赤字で出す。
+
+パスワードが要るときは、エラーではなくパスワードの入力欄を出す（4.1）。見出しは、パスワードを入れていなければ「パスワードがかかっています」、違っていれば「パスワードが違います」。
 
 ## 4. 画面と操作
 
@@ -92,6 +108,7 @@
 - 画面の文字は Yu Gothic UI → Meiryo UI → MS UI Gothic の順で、最初に見つかったものを使う。
 - 待ち受け画面: 中央に「D&D」だけを出す。窓の幅が 360 未満のときは、見出し・説明・重ねている間の文字を小さくして収める（開けなかったときの理由も小さな窓に収まる）。
 - 読み込み中: 「読み込んでいます…」とファイル名。
+- パスワードの入力欄: 中央に見出し（「パスワードがかかっています」または「パスワードが違います」）、その下に伏せ字の入力欄（薄い字で「パスワード」）と「開く」ボタン。入力欄には最初からカーソルがある。Enter か「開く」で開き直す。空のままでは何もしない。小さな待ち受けの窓（280×140）にも収まる（窓の幅が 360 未満なら、見出し14・入力欄の幅160。それ以外は見出し20・幅240）。開けたら窓を広げる。違っていたら入力欄を空にして聞き直す。
 - ファイルを窓の上に重ねている間: 白い半透明の幕、緑の枠、「ドロップして開く」。
 - 下端に高さ34のバー。再現できていない点があると「表示の注意 N件」が出て、押すと一覧が開く。
 - 注意の内容: 代替フォント、表示できない画像の数、未対応の条件付き書式、図形の表示失敗。
@@ -116,7 +133,9 @@
 | Ctrl+ホイール | カーソル位置を中心に拡大・縮小（25〜300%） |
 | Ctrl+0 | 100% |
 
-### 4.3 PowerPoint
+### 4.3 PowerPoint と PDF
+
+PDF は PowerPoint と同じ画面・操作で見る（1ページを1枚のスライドとして扱う。非表示のページはない）。ページの大きさは 1pt = 96/72px で表す。全体の縦横比は1ページ目に合わせ、縦横比が2%以上違うページ（縦長の資料の中の横長のページなど）は、描いた結果からそのページの大きさを覚え、そのページだけその縦横比で表示する（一度覚えたら変えない）。
 
 - 左にサムネイル（幅168）と番号、右に大きなスライド。
 - 選択中のサムネイルは緑の枠で囲み、見える位置まで自動でスクロールする。
@@ -161,7 +180,12 @@
 | `crates/office-render/src/engine.rs` | 読み込みと描画のスレッド、固定枠と結合セルの合成 |
 | `crates/office-render/src/drawings.rs` | Excel の図形・テキストボックス、図形の読み替え |
 | `crates/office-render/src/fonts.rs` | PC のフォント検索、代替、TTC からの取り出し |
+| `crates/office-render/src/pdf.rs` | PDF の読み込みと描画、PDF に埋め込まれていないフォントの代替 |
 | `crates/office-render/src/lib.rs` | 部品の入口（モジュール宣言） |
+| `crates/office-render/tests/formats.rs` | テスト専用。旧形式・パスワード付き・PDF の見本を開いて描く |
+| `crates/office-render/tests/fixtures/` | テスト用の見本（バイナリ。付録には収めない）。`book.xls`、`deck.ppt`、`doc.pdf`、パスワード「peek」付きの `locked.xlsx`、`locked.pptx`、`locked.xls`、`locked.pdf` |
+| `scripts/make_fixtures.ps1` | 見本を作り直す。Excel・PowerPoint の入った Windows で、COM で作る（BOM 付き UTF-8 で保存する） |
+| `scripts/lock_pdf.py` | パスワード付きの PDF（RC4 128bit）を、Python の標準ライブラリだけで作る。`make_fixtures.ps1` から呼ぶ |
 | `build.rs` | アイコンを描き、Windows 用の exe に埋め込む |
 | `crates/office-render/src/default_theme.xml` | テーマのない xlsx の図形に使う既定テーマ |
 | `crates/office-render/examples/render.rs` | 画面なしで描画を確認する開発用ツール |
@@ -186,6 +210,10 @@
 | memmap2 | 0.9.12 | フォント走査 |
 | unicode-normalization | 0.1.26 | フォント名の正規化 |
 | chrono | 0.4.46 | TODAY() などに渡す現在時刻 |
+| hayro | 0.10.0 | PDF の解析と描画（暗号化した PDF の解除を含む）。MIT OR Apache-2.0。標準14書体の代わりに Foxit のフォント（BSD）を内蔵する |
+| xxun-gridcraft-xlsx | 0.7.0（固定） | パスワード付き xlsx / pptx の暗号の解除（`decrypt`）、.xls の読み込みと xlsx への書き出し（`read_xls`、`write_xlsx`）。MIT OR Apache-2.0 |
+| xxun-ppt | 0.7.0（固定） | .ppt の読み込み（`import`） |
+| xxun-deckcraft-pptx | 0.7.0（固定） | 読み込んだ .ppt を pptx に書き出す（`export`） |
 | winresource | 0.1.34 | ビルド時のみ。アイコンと説明を exe に埋め込む |
 | png（ビルド時） | 0.18.1 | ビルド時のみ。アイコンの 256px を PNG にする |
 | tray-icon | 0.29.0 | Windows のみ。タスクトレイのアイコンとメニュー（`default-features = false`） |
@@ -207,16 +235,18 @@ betteroffice は `default-features = false` で `raster` と `fonts` だけを�
 
 - 96px = 1インチ、1px = 9525 EMU。
 - 1回の描画は各辺 4096px まで。
+- PDF は 1pt = 96/72px。白地に描く（描画結果は乗算済みのアルファだが、白地なのでそのまま RGBA として使える）。
 - Excel は見えている範囲だけを描く。
 - 数式は保存済みの計算結果を使い、結果がないものだけ計算する。
 
 ### 5.4 フォント
 
 - 探す場所: `%WINDIR%\Fonts`、`%LOCALAPPDATA%\Microsoft\Windows\Fonts`、`%LOCALAPPDATA%\Microsoft\FontCache\4\CloudFonts`
-- 名前表の ID 1・4・16 を全言語分読み、NFKC 正規化・空白除去・小文字化して索引にする。「ＭＳ Ｐゴシック」と「MS Pゴシック」が同じ書体になる。
+- 名前表の ID 1・4・6（PostScript 名。PDF が使う）・16 を全言語分読み、NFKC 正規化・空白除去・小文字化して索引にする。「ＭＳ Ｐゴシック」と「MS Pゴシック」が同じ書体になる。
 - 同名の書体が複数あれば、静的フォント → 斜体の一致 → 太さの近さ（標準400、太字700）の順で選ぶ。
 - 見つからなければ似た系統で代える。明朝系は Yu Mincho → MS PMincho、ゴシック系は Yu Gothic → Meiryo → MS PGothic。欧文の対応表は `similar` を参照。
 - 描画エンジンは TTC の先頭書体しか読めないため、必要な書体を単体フォントに組み立て直して渡す。
+- PDF に埋め込まれていないフォント: 標準14書体は hayro 内蔵のものを使う。それ以外は、書体名（部分埋め込みの印「ABCDEF+」と「,Bold」「-Bold」などを外したものも）で PC のフォントを探す。見つからず、文字集合（CIDSystemInfo）の指定がある書体は日本語の書体で代える（明朝 → SERIF_JP、等幅 → MONO_JP、ほか → SANS_JP）。それもなければ hayro の標準書体。代えたものは「表示の注意」に出す。フォントファイルはメモリにマップし、開いた PDF の間は使い回す。
 
 ## 6. 描画エンジンの弱点と補正
 
@@ -244,13 +274,18 @@ betteroffice 0.7.1 をそのまま使うと崩れる点と、本アプリでの�
 - 条件付き書式のカラースケール、データバー、アイコンセット（注意に表示する）
 - Excel 内の SmartArt、コメント、フォーム部品（注意には出ない）
 - アニメーション、画面切り替え、動画、音声
-- パスワード付きファイル、`.xls` / `.ppt`
+- パスワード付きの `.xls` / `.ppt`（暗号の解除に対応していないため。xlsx / pptx に保存し直せば開ける）
+- PowerPoint 95 以前の `.ppt`、Excel 5.0 / 95 の `.xls`
+- `.xls` のグラフ・図形など、xlsx への変換で落ちるもの
+- PDF の文字の選択・検索、しおり、リンク
 
 ### 既知の挙動
 - 図形は画像・グラフより必ず手前に描く。元の重なり順と違うことがある。
 - 「表示の注意」のフォントの項目は、別のシートやスライドで出たものも残る。
 - PC にないフォントを使った資料は、改行位置や文字幅がずれることがある。
 - OneDrive の「オンラインのみ」のファイルは、開くときにダウンロードが入る。
+- `.xls` / `.ppt` は変換してから表示するので、xlsx / pptx より開くのが遅く、見た目が元と違うことがある。
+- PDF に埋め込まれていない日本語フォントは、似た系統の日本語フォントで代えるため、文字幅がずれることがある。
 
 ## 8. ビルド
 
@@ -314,20 +349,31 @@ powershell -ExecutionPolicy Bypass -File scripts\make_dist.ps1
 - exe に残るソースの場所からユーザー名を除く（`--remap-path-prefix` で `C:\build` に置き換える）。残っていたら zip を作らずに止まる。
 - `make_dist.ps1` は BOM 付き UTF-8 で保存する。BOM がないと Windows PowerShell が日本語を読み違え、コメントの次の行が実行されないことがある。
 - 中身は同じ名前のフォルダ1つに、`office-peek.exe`、`README.md`、`LICENSE`、`THIRD-PARTY-LICENSES.txt`。
-- `THIRD-PARTY-LICENSES.txt` は `scripts/third_party_licenses.py` が作る。`cargo metadata` で Windows 向けの通常の依存（272 クレート、2026-12-28 時点）をたどり、各クレートの LICENSE などのファイルを書き写す。ファイルを含まないクレート（betteroffice、egui など 37 個）は、Apache-2.0 を選べるものは末尾の Apache License 2.0 全文で、MIT だけのもの（i_key_sort、wuff、yrs）は作者名を入れた MIT の文で補う。通信はしない。
+- `THIRD-PARTY-LICENSES.txt` は `scripts/third_party_licenses.py` が作る。`cargo metadata` で Windows 向けの通常の依存（PDF・旧形式の対応後は 361 クレート、2026-12-28 時点）をたどり、各クレートの LICENSE などのファイルを書き写す。直下のフォルダ（`src` などを除く）にあるライセンスのファイルも書き写す（hayro-font の `assets/LICENSE_FOXIT` など、内蔵フォントのライセンス）。ファイルを含まないクレート（betteroffice、egui など 43 個）は、Apache-2.0 を選べるものは末尾の Apache License 2.0 全文で、MIT だけのもの（i_key_sort、wuff、yrs）は作者名を入れた MIT の文で補う。通信はしない。
 - 依存のライセンスは、GPL だけのものを含まない（`Apache-2.0 OR GPL-2.0-only` の1つは Apache-2.0 を選ぶ）。依存を変えたら、この点を確かめ直す。
 - 常駐（`--tray`）が動いていると exe を上書きできずビルドが失敗する。先に右クリック →「常駐を終了」で止める。
 
 ## 9. 受け入れ確認
 
-### 自動テスト（`cargo test`、想定: 8件成功）
+### 自動テスト（`cargo test`、想定: 18件成功）
 - フォント名の全角・半角が同一視される
 - TTC から取り出した書体が正しく読める
 - 資料を閉じた後や開き直した後に、前の資料の結果を混ぜない
+- PDF の書体名から部分埋め込みの印と太字などの指定を外す
 - 列名が正しい（A, Z, AA, ZZ, AAA, XFD）
-- 画面の操作（`src/ui_tests.rs`、4件）: 窓を出さず、画面も占有しない。試すファイルはテストの中で作る
+- 見本のファイル（`crates/office-render/tests/formats.rs`、7件。パスワードは「peek」）
+  - .xls: シート「売上」「メモ」が開き、描ける
+  - .ppt: 2枚のスライドが開き、描ける
+  - パスワード付き xlsx: なし →「パスワードがかかっています」、違う →「パスワードが違います」（どちらも入力欄を出す印付き）、正しい → 開く
+  - パスワード付き pptx: 正しいパスワードで開き、描ける
+  - パスワード付き .xls: 入力欄を出さず「対応していません」
+  - PDF: 2ページ、A4縦（793×1123px）、描ける、倍率0.5で約397×561、3ページ目はエラー
+  - パスワード付き PDF: なし・違う → 入力欄、正しい → 開き、四角が指定の色で描かれる
+- 画面の操作（`src/ui_tests.rs`、6件）: 窓を出さず、画面も占有しない。試すファイルはテストの中で作る（旧形式・パスワード付き・PDF だけは上の見本を使う）
   - ドラッグ&ドロップ: 重ねている間の幕、開く、置き換え、複数なら最初の1つ、エラーの後でも開ける
-  - エラー表示: 壊れたファイル、旧形式、対象外の ZIP の文言
+  - エラー表示: 壊れたファイル、対象外の複合ファイル、対象外の ZIP、パスワード付きの .xls の文言
+  - パスワード: 小さな窓で入力欄が出る（窓は小さいまま）、違うパスワードで聞き直す（入力は空に戻る）、空の Enter は無視、正しいパスワードで開いて窓が広がる、大きな窓で「開く」ボタンでも開ける
+  - 旧形式と PDF: .xls のシート名、.ppt のスライド送り、PDF が縦長でページを送れる、パスワード付き PDF
   - Excel: シート2枚＋非表示1枚で、Ctrl+PageUp / PageDown（非表示シートには進まない）、タブのクリック、シートごとの位置の記憶、矢印（縦40・横80）、Home、Ctrl+Home / End、PageDown、＋ボタン、Ctrl+ホイール、Ctrl+0
   - PowerPoint: → ← ↓ ↑ PageDown PageUp Space Backspace Enter Home End、ホイールでのページ送り、F5 → クリックで次へ → Esc、F11、Ctrl+ホイール、Ctrl+0
 
@@ -336,13 +382,13 @@ powershell -ExecutionPolicy Bypass -File scripts\make_dist.ps1
 ```powershell
 $env:OFFICE_PEEK_SHOTS = "C:\path\to\shots"; cargo test --release --bin office-peek ui_tests
 ```
-想定: `01_idle.png`（待ち受け）、`02_hovering.png`（ドロップ前の幕）、`11_ctrl_pagedown_sheet2.png`（2枚目のシート）、`22_fullscreen.png`（全画面）など11枚ができる。
+想定: `01_idle.png`（待ち受け）、`02_hovering.png`（ドロップ前の幕）、`05_password_compact.png`（小さな窓のパスワード入力欄）、`11_ctrl_pagedown_sheet2.png`（2枚目のシート）、`22_fullscreen.png`（全画面）、`32_pdf.png`（PDF）など19枚ができる。
 
 本物の OS を通す部分（エクスプローラーからの OLE ドロップ、実際のキーボード・マウス）はこのテストでは通らない。そこは配布前に「目視」で確かめる。
 
 ### 画面なしの描画確認
 ```bash
-cargo run -p office-render --example render -- 入力ファイル 出力フォルダ
+cargo run -p office-render --example render -- 入力ファイル 出力フォルダ [パスワード]
 ```
 想定: シートまたはスライドごとの PNG が、先に作っておいた出力フォルダにできる。
 
@@ -361,7 +407,9 @@ cargo run -p office-render --example render -- 入力ファイル 出力フォ�
 | 引数なしで起動 | 小さな待ち受けの窓が出る。資料を落とすと大きく広がる |
 | `--tray` で起動し、トレイのアイコンを左クリック | 小さな待ち受けの窓が出る。右クリック →「常駐を終了」でアイコンが消える |
 | `--tray` で2回起動 | トレイのアイコンは1つだけ |
-| 壊れたファイル、パスワード付きファイル | 落ちずに理由が出る |
+| 壊れたファイル | 落ちずに理由が出る |
+| パスワード付きの xlsx / pptx / PDF | 入力欄が出て、正しいパスワードで開く |
+| .xls / .ppt / PDF をドロップ | 開く（PDF はページを送れる） |
 | エクスプローラーで exe を見る、起動してタスクバーを見る | Office Peek のアイコンが出る |
 
 ### 確認状況
@@ -376,7 +424,8 @@ cargo run -p office-render --example render -- 入力ファイル 出力フォ�
   - アイコン: exe、窓、タスクバー
 - Windows 11 で画面の操作テストにより確認済み（2026-12-27、実機の入力ではない）: Ctrl+PageUp / PageDown、タブのクリック、ホイールでのページ送り、F11
 - Windows 11 実機で確認済み（2026-12-27、小さな窓とトレイ追加後）: 引数なしで小さな待ち受けの窓が出る、`--tray` で窓を出さずに常駐、2つ目の `--tray` はすぐ終了。小さな窓で開けなかったときは小さいまま、開けたら 1280×820 に広がることは画面の操作テストで確認
-- Windows で未確認: トレイのアイコンのクリックとメニュー（実機の操作）、実際の業務資料での見た目
+- Windows 11 で確認済み（2026-12-28、パスワード付き・旧形式・PDF の対応後）: 自動テスト18件、画面の操作テストの画面（パスワード入力欄、.xls、.ppt、PDF、パスワード付き PDF）、見本の描画結果（.xls の表、.ppt の箇条書きと図形、PDF の日本語）
+- Windows で未確認: トレイのアイコンのクリックとメニュー（実機の操作）、実際の業務資料での見た目、PDF に埋め込まれていない日本語フォントの代替（見本がない）、ページの大きさがまちまちな PDF
 - 参考値（Linux）: 5万行×20列の xlsx を約2.3秒で開く。サンプル1つを開いた状態でメモリ約220MB
 
 ## 10. 見送った案（未実装）
@@ -776,12 +825,19 @@ memmap2 = "0.9"
 unicode-normalization = "0.1"
 zip = { version = "8", default-features = false, features = ["deflate"] }
 roxmltree = "0.21"
+# PDF を描く
+hayro = "0.10"
+# パスワード付きの xlsx / pptx を解く、.xls を xlsx に直す
+gridcraft-xlsx = { package = "xxun-gridcraft-xlsx", version = "=0.7.0" }
+# .ppt を pptx に直す
+ppt = { package = "xxun-ppt", version = "=0.7.0" }
+deckcraft-pptx = { package = "xxun-deckcraft-pptx", version = "=0.7.0" }
 ````
 
 ### ファイル: `crates/office-render/src/lib.rs`
 
 ````rust
-//! xlsx / pptx を読み込み、画像(RGBA)に描く部品。
+//! xlsx / pptx / xls / ppt / PDF を読み込み、画像(RGBA)に描く部品。
 //!
 //! 画面のライブラリには依存しない。reOfficePeak (egui) と reExplorer (gpui) が使う。
 //! `engine::Engine` は専用のスレッドで動き、結果を `events` に返す。
@@ -789,6 +845,7 @@ roxmltree = "0.21"
 pub mod drawings;
 pub mod engine;
 pub mod fonts;
+pub mod pdf;
 ````
 
 ### ファイル: `src/main.rs`
@@ -903,6 +960,8 @@ struct SlideImage {
 struct Deck {
     slides: Vec<SlideMeta>,
     size: Vec2,
+    /// `size` と縦横比が違うページ(PDFの横向きのページなど)。描いた結果から知る
+    odd_sizes: HashMap<usize, Vec2>,
     index: usize,
     /// None は「画面に合わせる」
     zoom: Option<f32>,
@@ -916,10 +975,20 @@ struct Deck {
     wheel: f32,
 }
 
+/// パスワードの入力待ち。
+struct Locked {
+    path: PathBuf,
+    /// 「パスワードがかかっています」「パスワードが違います」
+    reason: String,
+    password: String,
+    focused: bool,
+}
+
 enum View {
     Empty,
     Loading,
     Failed(String),
+    Locked(Locked),
     Book(Book),
     Deck(Deck),
 }
@@ -1011,6 +1080,7 @@ impl App {
                     self.view = View::Deck(Deck {
                         slides,
                         size: vec2(width, height),
+                        odd_sizes: HashMap::new(),
                         index: 0,
                         zoom: None,
                         pan: Vec2::ZERO,
@@ -1022,6 +1092,9 @@ impl App {
                         full: false,
                         wheel: 0.0,
                     });
+                }
+                Event::OpenFailed { path, message, needs_password: true } => {
+                    self.view = View::Locked(Locked { path, reason: message, password: String::new(), focused: false });
                 }
                 Event::OpenFailed { message, .. } => self.view = View::Failed(message),
                 Event::RenderFailed { message, .. } => self.error = Some(message),
@@ -1042,6 +1115,7 @@ impl App {
                             });
                         }
                         (View::Deck(deck), Job::Slide { index, scale }) => {
+                            learn_size(deck, index, &image, scale);
                             if (scale - deck.thumbs_asked).abs() < 1e-4 {
                                 let texture = upload(ctx, "thumb", image, TextureOptions::LINEAR);
                                 deck.thumbs.insert(index, texture);
@@ -1099,12 +1173,18 @@ impl eframe::App for App {
 
         let screen = ui.max_rect();
         ui.painter().rect_filled(screen, 0.0, DESK);
+        let mut unlock = None;
         match &mut self.view {
             View::Empty => message(ui, screen, "D&D", ""),
             View::Loading => {
                 message(ui, screen, "読み込んでいます…", &self.title);
             }
             View::Failed(reason) => message(ui, screen, "開けませんでした", reason),
+            View::Locked(locked) => {
+                if let Some(password) = password_form(ui, screen, locked) {
+                    unlock = Some((locked.path.clone(), password));
+                }
+            }
             View::Book(book) => {
                 let (body, bar) = split_bottom(screen, 34.0);
                 book_body(ui, body, book, &self.engine);
@@ -1125,6 +1205,10 @@ impl eframe::App for App {
                     deck_bar(ui, bar, deck, &self.notes, self.error.as_deref());
                 }
             }
+        }
+        if let Some((path, password)) = unlock {
+            self.view = View::Loading;
+            self.engine.open_with_password(path, password);
         }
         if ctx.input(|i| !i.raw.hovered_files.is_empty()) {
             let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("drop")));
@@ -1169,6 +1253,38 @@ fn message(ui: &mut Ui, rect: Rect, head: &str, detail: &str) {
     let width = if small { (rect.width() - 24.0).max(60.0) } else { (rect.width() - 80.0).max(100.0) };
     let galley = painter.layout(detail.to_owned(), FontId::proportional(detail_size), FAINT, width);
     painter.galley(center + vec2(-galley.size().x / 2.0, gap * 0.6), galley, FAINT);
+}
+
+/// パスワードの入力欄。Enter か「開く」で、入力されたパスワードを返す。
+/// 待ち受けの小さな窓(280x140)にも収まる大きさにする。
+fn password_form(ui: &mut Ui, rect: Rect, locked: &mut Locked) -> Option<String> {
+    let small = is_small(rect);
+    let (head_size, field_width) = if small { (14.0, 160.0) } else { (20.0, 240.0) };
+    let row = vec2(field_width + 62.0, 28.0);
+    let head = rect.center() - vec2(0.0, if small { 22.0 } else { 34.0 });
+    ui.painter().text(head, Align2::CENTER_CENTER, &locked.reason, FontId::proportional(head_size), INK);
+    let area = Rect::from_center_size(rect.center() + vec2(0.0, if small { 12.0 } else { 14.0 }), row);
+    let mut submit = false;
+    ui.scope_builder(egui::UiBuilder::new().max_rect(area).layout(egui::Layout::left_to_right(egui::Align::Center)), |ui| {
+        let field = ui.add(
+            egui::TextEdit::singleline(&mut locked.password)
+                .password(true)
+                .hint_text("パスワード")
+                .desired_width(field_width),
+        );
+        if !locked.focused {
+            field.request_focus();
+            locked.focused = true;
+        }
+        let entered = field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+        let clicked = ui.button("開く").clicked();
+        submit = (entered || clicked) && !locked.password.is_empty();
+        if entered && !submit {
+            field.request_focus();
+        }
+    });
+    // 入力したパスワードは手元に残さない
+    submit.then(|| std::mem::take(&mut locked.password))
 }
 
 /// 下端のバー。右側の部品を先に置き、残りを `left` に渡す。
@@ -1505,12 +1621,33 @@ fn deck_keys(ctx: &egui::Context, deck: &mut Deck) {
     }
 }
 
+/// そのページの大きさ。ほとんどは資料全体の `size` と同じ。
+fn page_size(deck: &Deck, index: usize) -> Vec2 {
+    deck.odd_sizes.get(&index).copied().unwrap_or(deck.size)
+}
+
+/// 描いた画像から、縦横比が違うページの大きさを覚える。一度覚えたら変えない
+/// (変えると「画面に合わせる」倍率が揺れて、描き直しが続くため)。
+fn learn_size(deck: &mut Deck, index: usize, image: &Image, scale: f32) {
+    if deck.odd_sizes.contains_key(&index) || image.width == 0 || image.height == 0 {
+        return;
+    }
+    let ratio = image.height as f32 / image.width as f32;
+    let usual = deck.size.y / deck.size.x;
+    if (ratio / usual - 1.0).abs() > 0.02 {
+        // 大きすぎて縮めて描かれた場合でも、縦横比だけは正しい
+        let width = (image.width as f32 / scale).max(1.0);
+        deck.odd_sizes.insert(index, vec2(width, width * ratio));
+    }
+}
+
 fn slide_area(ui: &mut Ui, rect: Rect, deck: &mut Deck, engine: &Engine) {
     let ctx = ui.ctx().clone();
     let ppp = ctx.pixels_per_point();
     let response = ui.interact(rect, ui.scope_id().with("slide"), Sense::click_and_drag());
     let room = if deck.full { rect } else { rect.shrink(18.0) };
-    let fit = (room.width() / deck.size.x).min(room.height() / deck.size.y).max(0.05);
+    let page = page_size(deck, deck.index);
+    let fit = (room.width() / page.x).min(room.height() / page.y).max(0.05);
     let (wheel, pinch) = ctx.input(|i| (i.smooth_scroll_delta(), i.zoom_delta().powf(0.4)));
     if response.hovered() && pinch != 1.0 {
         let old = deck.zoom.unwrap_or(fit);
@@ -1520,7 +1657,7 @@ fn slide_area(ui: &mut Ui, rect: Rect, deck: &mut Deck, engine: &Engine) {
         deck.zoom = Some(new);
     }
     let zoom = deck.zoom.unwrap_or(fit);
-    let size = deck.size * zoom;
+    let size = page * zoom;
     let slack = vec2((size.x - room.width()).max(0.0), (size.y - room.height()).max(0.0)) / 2.0;
     if response.hovered() {
         if slack.y > 0.0 {
@@ -1582,12 +1719,13 @@ fn thumbnails(ui: &mut Ui, rect: Rect, deck: &mut Deck, engine: &Engine) {
             engine.render_idle(Job::Slide { index, scale });
         }
     }
-    let height = THUMB_W * deck.size.y / deck.size.x;
     let mut chosen = None;
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect.shrink2(vec2(6.0, 6.0))));
     egui::ScrollArea::vertical().auto_shrink(false).show(&mut child, |ui| {
         ui.spacing_mut().item_spacing.y = 10.0;
         for (index, slide) in deck.slides.iter().enumerate() {
+            let page = page_size(deck, index);
+            let height = THUMB_W * page.y / page.x;
             let (cell, response) =
                 ui.allocate_exact_size(vec2(THUMB_W + 34.0, height + 4.0), Sense::click());
             let selected = index == deck.index;
@@ -1769,6 +1907,8 @@ fn launch() {
 //! 環境変数 `OFFICE_PEEK_SHOTS` に既存のフォルダを指定すると、各場面の画面を GPU で
 //! 描いて PNG で書き出す(これも画面には出ない)。
 //! 試すファイルは、仕様書に全ソースを収められるよう、テストの中でコードから作る。
+//! ただし旧形式・パスワード付き・PDF は Office で作った見本を使う
+//! (crates/office-render/tests/fixtures、scripts/make_fixtures.ps1 で作り直せる)。
 
 use std::fs::File;
 use std::io::Write;
@@ -1882,16 +2022,22 @@ fn samples() -> &'static Path {
         write_book(&dir.join("book.xlsx"));
         write_deck(&dir.join("deck.pptx"));
         std::fs::write(dir.join("broken.xlsx"), b"not a zip file").unwrap();
+        // 旧形式の入れ物の印だけがあり、中身は Excel でも PowerPoint でもない
         let mut legacy = vec![0xD0, 0xCF, 0x11, 0xE0];
         legacy.resize(512, 0);
-        std::fs::write(dir.join("legacy.xls"), legacy).unwrap();
+        std::fs::write(dir.join("legacy.doc"), legacy).unwrap();
         write_zip(&dir.join("other.xlsx"), &[("readme.txt", "zip だが Office ではない".into())]);
         dir
     })
 }
 
 fn sample(name: &str) -> PathBuf {
-    samples().join(name)
+    let made = samples().join(name);
+    if made.exists() {
+        return made;
+    }
+    // Office で作った見本。パスワードはすべて「peek」
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("crates/office-render/tests/fixtures").join(name)
 }
 
 // ------------------------------------------------------------ 動かす道具
@@ -1934,7 +2080,7 @@ fn settled(app: &App) -> bool {
             deck.thumbs.len() == deck.slides.len()
                 && deck.asked.is_some_and(|(index, scale)| deck.large.get(&index).is_some_and(|s| s.scale == scale))
         }
-        View::Empty | View::Failed(_) => true,
+        View::Empty | View::Failed(_) | View::Locked(_) => true,
     }
 }
 
@@ -2030,6 +2176,20 @@ fn deck<'h>(h: &'h Harness<'_, App>) -> &'h super::Deck {
     }
 }
 
+fn locked<'h>(h: &'h Harness<'_, App>) -> &'h super::Locked {
+    match &h.state().view {
+        View::Locked(locked) => locked,
+        _ => panic!("パスワードの入力欄を出していません"),
+    }
+}
+
+/// 入力欄にパスワードを打って Enter を押す。
+fn enter_password(h: &mut Harness<'_, App>, password: &str) {
+    h.event(Event::Text(password.into()));
+    h.step();
+    press(h, Key::Enter);
+}
+
 fn failed<'h>(h: &'h Harness<'_, App>) -> &'h str {
     match &h.state().view {
         View::Failed(message) => message,
@@ -2085,7 +2245,7 @@ fn drag_and_drop() {
 
     // 複数なら最初の1つだけ
     drop_files(&mut h, &["broken.xlsx", "book.xlsx"]);
-    assert_eq!(failed(&h), "Excel / PowerPoint のファイルではないか、壊れています");
+    assert_eq!(failed(&h), "Excel / PowerPoint / PDF のファイルではないか、壊れています");
     assert_eq!(h.state().title, "broken.xlsx");
 
     // エラーの後でも開ける
@@ -2096,17 +2256,84 @@ fn drag_and_drop() {
 #[test]
 fn error_messages() {
     for (name, expected) in [
-        ("broken.xlsx", "Excel / PowerPoint のファイルではないか、壊れています"),
-        ("legacy.xls", "パスワード付きのファイルか、旧形式(.xls / .ppt)のため開けません"),
-        ("other.xlsx", "対応しているのは .xlsx と .pptx だけです"),
+        ("broken.xlsx", "Excel / PowerPoint / PDF のファイルではないか、壊れています"),
+        ("legacy.doc", "Excel / PowerPoint / PDF のファイルではないか、壊れています"),
+        ("other.xlsx", "対応しているのは Excel(.xlsx / .xls)、PowerPoint(.pptx / .ppt)、PDF です"),
     ] {
         let mut h = start(Some(sample(name)));
         settle(&mut h);
         assert_eq!(failed(&h), expected, "{name}");
     }
-    let mut h = start(Some(sample("legacy.xls")));
+    let mut h = start(Some(sample("locked.xls")));
     settle(&mut h);
-    shot(&mut h, "04_error_legacy");
+    assert!(failed(&h).starts_with("パスワード付きの旧形式 Excel(.xls)には対応していません"));
+    shot(&mut h, "04_error_locked_xls");
+}
+
+#[test]
+fn passwords() {
+    // 待ち受けの小さな窓にパスワード付きのファイルを落とす
+    let mut h = start(None);
+    settle(&mut h);
+    drop_files(&mut h, &["locked.xlsx"]);
+    assert_eq!(locked(&h).reason, "パスワードがかかっています");
+    assert_eq!(window_size(&h), super::COMPACT_SIZE);
+    shot(&mut h, "05_password_compact");
+
+    // 違うパスワードなら、もう一度聞く(打った文字は残さない)
+    enter_password(&mut h, "nope");
+    assert_eq!(locked(&h).reason, "パスワードが違います");
+    assert!(locked(&h).password.is_empty());
+    shot(&mut h, "06_password_wrong");
+
+    // 空のまま Enter では何もしない
+    press(&mut h, Key::Enter);
+    assert_eq!(locked(&h).reason, "パスワードが違います");
+
+    // 正しいパスワードで開き、窓を広げる
+    enter_password(&mut h, "peek");
+    assert_eq!(book(&h).sheets.len(), 2);
+    assert_eq!(window_size(&h), super::FULL_SIZE);
+
+    // 大きな窓では「開く」ボタンでも開ける
+    drop_files(&mut h, &["locked.pptx"]);
+    assert_eq!(locked(&h).reason, "パスワードがかかっています");
+    shot(&mut h, "07_password_full");
+    h.event(Event::Text("peek".into()));
+    h.step();
+    h.get_by_label("開く").click();
+    settle(&mut h);
+    assert_eq!(deck(&h).slides.len(), 2);
+}
+
+#[test]
+fn legacy_files_and_pdf() {
+    let mut h = start(Some(sample("book.xls")));
+    settle(&mut h);
+    let names: Vec<_> = book(&h).sheets.iter().map(|s| s.name.clone()).collect();
+    assert_eq!(names, ["売上", "メモ"]);
+    shot(&mut h, "30_xls");
+
+    drop_files(&mut h, &["deck.ppt"]);
+    assert_eq!(deck(&h).slides.len(), 2);
+    press(&mut h, Key::ArrowRight);
+    assert_eq!(deck(&h).index, 1);
+    shot(&mut h, "31_ppt");
+
+    // PDF はページをスライドのように送る。A4縦
+    drop_files(&mut h, &["doc.pdf"]);
+    let size = deck(&h).size;
+    assert!(size.y > size.x * 1.4, "{size:?}");
+    assert_eq!(deck(&h).slides.len(), 2);
+    shot(&mut h, "32_pdf");
+    press(&mut h, Key::End);
+    assert_eq!(deck(&h).index, 1);
+    assert!(deck(&h).odd_sizes.is_empty());
+
+    drop_files(&mut h, &["locked.pdf"]);
+    enter_password(&mut h, "peek");
+    assert_eq!(deck(&h).slides.len(), 1);
+    shot(&mut h, "33_locked_pdf");
 }
 
 #[test]
@@ -2242,13 +2469,14 @@ use std::io::Cursor;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::sync::{Arc, Condvar, Mutex, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, OnceLock, PoisonError};
 
 use betteroffice_pptx as pptx;
 use betteroffice_xlsx as xlsx;
 
 use crate::drawings::{Archive, Parts, SheetShapes};
 use crate::fonts::SystemFonts;
+use crate::pdf::PdfDocument;
 
 /// 1スライド/1画面あたりの描画上限(各辺px)。
 const MAX_SIDE: f32 = 4096.0;
@@ -2308,14 +2536,15 @@ pub enum Job {
 
 pub enum Event {
     Opened { path: PathBuf, meta: Meta },
-    OpenFailed { path: PathBuf, message: String },
+    /// `needs_password` はパスワードを入れれば開けるかもしれないとき(入力欄を出す)。
+    OpenFailed { path: PathBuf, message: String, needs_password: bool },
     Rendered { job: Job, image: Image, tracks: Tracks, notes: Vec<String> },
     RenderFailed { job: Job, message: String },
 }
 
 #[derive(Default)]
 struct Pending {
-    open: Option<(u64, PathBuf)>,
+    open: Option<(u64, PathBuf, Option<String>)>,
     close: bool,
     /// 最新の要求だけを残す。スクロール中の古い要求は描かずに捨てる。
     main: Option<(u64, Job)>,
@@ -2350,10 +2579,19 @@ impl Engine {
     }
 
     pub fn open(&mut self, path: PathBuf) {
+        self.open_with(path, None);
+    }
+
+    /// パスワード付きのファイルを、そのパスワードで開く。
+    pub fn open_with_password(&mut self, path: PathBuf, password: String) {
+        self.open_with(path, Some(password));
+    }
+
+    fn open_with(&mut self, path: PathBuf, password: Option<String>) {
         self.generation += 1;
         let generation = self.generation;
         self.post(|p| {
-            p.open = Some((generation, path));
+            p.open = Some((generation, path, password));
             p.main = None;
             p.idle.clear();
         });
@@ -2407,6 +2645,8 @@ pub struct Book {
 pub enum Document {
     Book(Box<Book>),
     Deck(Box<pptx::Presentation>),
+    /// PDF はページをスライドとして見せる(`Meta::Deck`)。
+    Pdf(Box<PdfDocument>),
 }
 
 fn worker(shared: &(Mutex<Pending>, Condvar), tx: &Sender<(u64, Event)>, wake: &dyn Fn()) {
@@ -2432,15 +2672,17 @@ fn worker(shared: &(Mutex<Pending>, Condvar), tx: &Sender<(u64, Event)>, wake: &
                 pending = shared.1.wait(pending).unwrap_or_else(PoisonError::into_inner);
             }
         };
-        let event = if let Some((opened, path)) = open {
+        let event = if let Some((opened, path, password)) = open {
             generation = opened;
             document = None;
-            match guarded(|| open_document(&path)) {
+            let result = catch_unwind(AssertUnwindSafe(|| open_document_with_password(&path, password.as_deref())))
+                .unwrap_or_else(|_| Err(OpenError::from("このファイルの処理中に内部エラーが起きました".to_string())));
+            match result {
                 Ok((opened, meta)) => {
                     document = Some(opened);
                     Event::Opened { path, meta }
                 }
-                Err(message) => Event::OpenFailed { path, message },
+                Err(e) => Event::OpenFailed { path, message: e.message, needs_password: e.needs_password },
             }
         } else if let (Some((_, job)), Some(document)) = (job, &document) {
             match guarded(|| render(document, job)) {
@@ -2459,9 +2701,15 @@ fn worker(shared: &(Mutex<Pending>, Condvar), tx: &Sender<(u64, Event)>, wake: &
 
 /// 描画エンジンの既定フォントを、このPCのフォントにする。ファイルを開く前に呼ぶ。
 pub fn use_system_fonts() {
-    let source = pptx::fonts::FontSource::Provider(Arc::new(SystemFonts::scan()));
+    let source = pptx::fonts::FontSource::Provider(system_fonts());
     // 2回目以降の呼び出しは無視される(最初の設定のまま)。
     let _ = pptx::fonts::set_default_font_source(source);
+}
+
+/// このPCのフォントの一覧。最初に使うときに一度だけ調べる。
+fn system_fonts() -> Arc<SystemFonts> {
+    static FONTS: OnceLock<Arc<SystemFonts>> = OnceLock::new();
+    FONTS.get_or_init(|| Arc::new(SystemFonts::scan())).clone()
 }
 
 /// 壊れたファイルでエンジンがpanicしても、アプリは落とさずメッセージにする。
@@ -2470,21 +2718,132 @@ fn guarded<T>(work: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
         .unwrap_or_else(|_| Err("このファイルの処理中に内部エラーが起きました".into()))
 }
 
-pub fn open_document(path: &Path) -> Result<(Document, Meta), String> {
-    let bytes = std::fs::read(path).map_err(|e| format!("ファイルを読めません: {e}"))?;
-    if bytes.starts_with(&[0xD0, 0xCF, 0x11, 0xE0]) {
-        return Err("パスワード付きのファイルか、旧形式(.xls / .ppt)のため開けません".into());
+/// 開けなかった理由。
+#[derive(Debug)]
+pub struct OpenError {
+    pub message: String,
+    /// パスワードを入れれば開けるかもしれない。
+    pub needs_password: bool,
+}
+
+impl From<String> for OpenError {
+    fn from(message: String) -> Self {
+        Self { message, needs_password: false }
     }
-    let mut archive = zip::ZipArchive::new(Cursor::new(bytes.as_slice()))
-        .map_err(|_| "Excel / PowerPoint のファイルではないか、壊れています".to_string())?;
+}
+
+impl From<&str> for OpenError {
+    fn from(message: &str) -> Self {
+        message.to_string().into()
+    }
+}
+
+/// 旧形式(.xls / .ppt)とパスワード付きの Office ファイルの入れ物(複合ファイル)の印。
+const COMPOUND: [u8; 4] = [0xD0, 0xCF, 0x11, 0xE0];
+
+const NOT_SUPPORTED: &str = "Excel / PowerPoint / PDF のファイルではないか、壊れています";
+
+/// 読み取り専用で保存された Office ファイルに使われる既定のパスワード。
+/// パスワードが渡されていないときに黙って試す。
+const DEFAULT_PASSWORD: &str = "VelvetSweatshop";
+
+pub fn open_document(path: &Path) -> Result<(Document, Meta), String> {
+    open_document_with_password(path, None).map_err(|e| e.message)
+}
+
+/// パスワード付きのファイルも開ける `open_document`。
+pub fn open_document_with_password(path: &Path, password: Option<&str>) -> Result<(Document, Meta), OpenError> {
+    let bytes = std::fs::read(path).map_err(|e| format!("ファイルを読めません: {e}"))?;
+    // 先頭に余計なものが付いた PDF もあるので、最初の1KBの中を探す
+    if bytes[..bytes.len().min(1024)].windows(5).any(|w| w == b"%PDF-") {
+        return open_pdf(bytes, password);
+    }
+    if bytes.starts_with(&COMPOUND) {
+        return open_compound(&bytes, password);
+    }
+    Ok(open_package(&bytes)?)
+}
+
+/// .xlsx / .pptx(zip)を開く。
+fn open_package(bytes: &[u8]) -> Result<(Document, Meta), String> {
+    let mut archive = zip::ZipArchive::new(Cursor::new(bytes))
+        .map_err(|_| NOT_SUPPORTED.to_string())?;
     if archive.file_names().any(|n| n.starts_with("xl/")) {
-        open_book(&bytes, &mut archive)
+        open_book(bytes, &mut archive)
     } else if archive.file_names().any(|n| n.starts_with("ppt/")) {
         let copy = crate::drawings::familiar_deck(&mut archive);
-        open_deck(copy.as_deref().unwrap_or(&bytes))
+        open_deck(copy.as_deref().unwrap_or(bytes))
     } else {
-        Err("対応しているのは .xlsx と .pptx だけです".into())
+        Err("対応しているのは Excel(.xlsx / .xls)、PowerPoint(.pptx / .ppt)、PDF です".into())
     }
+}
+
+/// パスワード付きの .xlsx / .pptx と、旧形式の .xls / .ppt を開く。
+/// 旧形式は .xlsx / .pptx に直してから、いつもの道筋で開く。
+fn open_compound(bytes: &[u8], password: Option<&str>) -> Result<(Document, Meta), OpenError> {
+    use gridcraft_xlsx::Format;
+    match gridcraft_xlsx::sniff(bytes) {
+        Format::Encrypted => {
+            let plain = unlock(bytes, password)?;
+            if plain.starts_with(&COMPOUND) {
+                return Err("暗号を解いた中身が読めません".into());
+            }
+            Ok(open_package(&plain)?)
+        }
+        Format::Xls => {
+            let (book, _) = gridcraft_xlsx::read_xls(bytes).map_err(|e| {
+                if e.to_string().contains("password-protected") {
+                    "パスワード付きの旧形式 Excel(.xls)には対応していません。Excel で .xlsx に保存し直すと開けます"
+                        .to_string()
+                } else {
+                    format!("旧形式の Excel ファイル(.xls)を開けません: {e}")
+                }
+            })?;
+            let converted = gridcraft_xlsx::write_xlsx(&book)
+                .map_err(|e| format!("旧形式の Excel ファイル(.xls)を変換できません: {e}"))?;
+            Ok(open_package(&converted)?)
+        }
+        _ if ppt::sniff(bytes) => {
+            let deck = ppt::import(bytes).map_err(|e| match e {
+                ppt::PptError::Encrypted => {
+                    "パスワード付きの旧形式 PowerPoint(.ppt)には対応していません。PowerPoint で .pptx に保存し直すと開けます"
+                        .to_string()
+                }
+                ppt::PptError::TooOld => "PowerPoint 95 以前のファイルには対応していません".to_string(),
+                e => format!("旧形式の PowerPoint ファイル(.ppt)を開けません: {e}"),
+            })?;
+            let converted = deckcraft_pptx::export(&deck)
+                .map_err(|e| format!("旧形式の PowerPoint ファイル(.ppt)を変換できません: {e}"))?;
+            Ok(open_package(&converted)?)
+        }
+        // Word(.doc)などの旧形式や、壊れたファイル
+        _ => Err(NOT_SUPPORTED.into()),
+    }
+}
+
+/// パスワード付きの .xlsx / .pptx の暗号を解く。
+fn unlock(bytes: &[u8], password: Option<&str>) -> Result<Vec<u8>, OpenError> {
+    use gridcraft_xlsx::DecryptError;
+    match gridcraft_xlsx::decrypt(bytes, password.unwrap_or(DEFAULT_PASSWORD)) {
+        Ok(plain) => Ok(plain),
+        Err(DecryptError::WrongPassword) => Err(OpenError {
+            message: if password.is_some() { "パスワードが違います" } else { "パスワードがかかっています" }.into(),
+            needs_password: true,
+        }),
+        Err(DecryptError::Unsupported(scheme)) => {
+            Err(format!("このファイルの暗号化方式({scheme})には対応していません").into())
+        }
+        Err(e) => Err(format!("暗号化されたファイルが壊れています: {e}").into()),
+    }
+}
+
+fn open_pdf(bytes: Vec<u8>, password: Option<&str>) -> Result<(Document, Meta), OpenError> {
+    let pdf = PdfDocument::open(bytes, password, system_fonts())
+        .map_err(|e| OpenError { message: e.message, needs_password: e.locked })?;
+    let slides = vec![SlideMeta { hidden: false }; pdf.pages()];
+    // ページの大きさがまちまちでも、全体の縦横比は1ページ目に合わせる
+    let (width, height) = pdf.page_size(0).unwrap_or((794.0, 1123.0));
+    Ok((Document::Pdf(Box::new(pdf)), Meta::Deck { slides, width, height }))
 }
 
 fn open_book(bytes: &[u8], archive: &mut Archive) -> Result<(Document, Meta), String> {
@@ -2596,6 +2955,12 @@ pub fn render(document: &Document, job: Job) -> Result<Rendered, String> {
     match (document, job) {
         (Document::Book(book), Job::Sheet(view)) => render_sheet(book, view),
         (Document::Deck(deck), Job::Slide { index, scale }) => render_slide(deck, index, scale),
+        (Document::Pdf(pdf), Job::Slide { index, scale }) => {
+            let (width, height, rgba, notes) = pdf
+                .render(index, scale, MAX_SIDE)
+                .ok_or_else(|| format!("{}ページ目を描画できません", index + 1))?;
+            Ok((Image { width, height, rgba }, Tracks::default(), notes))
+        }
         _ => Err("表示対象が切り替わりました".into()),
     }
 }
@@ -3495,8 +3860,8 @@ impl SystemFonts {
                 let mut names: Vec<String> = face
                     .names()
                     .into_iter()
-                    // 1: ファミリー名, 4: フルネーム, 16: 上位ファミリー名
-                    .filter(|n| matches!(n.name_id, 1 | 4 | 16))
+                    // 1: ファミリー名, 4: フルネーム, 6: PostScript名(PDFが使う), 16: 上位ファミリー名
+                    .filter(|n| matches!(n.name_id, 1 | 4 | 6 | 16))
                     .filter_map(|n| n.to_string())
                     .map(|n| normalize(&n))
                     .filter(|n| !n.is_empty())
@@ -3542,6 +3907,27 @@ impl SystemFonts {
         families
             .iter()
             .find_map(|family| self.handle(family, family, bold, italic))
+    }
+
+    /// 書体名から、フォントファイルとその中の番号を返す(PDFの描画用)。
+    pub fn locate(&self, family: &str, bold: bool, italic: bool) -> Option<(PathBuf, u32)> {
+        let face = self.find(family, bold, italic)?;
+        Some((face.path.clone(), face.index))
+    }
+
+    /// 日本語の代わりの書体(明朝・等幅・ゴシックの順に選ぶ)と、その名前。
+    pub fn locate_japanese(&self, serif: bool, mono: bool, bold: bool) -> Option<(PathBuf, u32, &'static str)> {
+        let families = if mono {
+            MONO_JP
+        } else if serif {
+            SERIF_JP
+        } else {
+            SANS_JP
+        };
+        families.iter().chain(SANS_JP).find_map(|family| {
+            let (path, index) = self.locate(family, bold, false)?;
+            Some((path, index, *family))
+        })
     }
 }
 
@@ -3710,10 +4096,315 @@ mod tests {
 }
 ````
 
+### ファイル: `crates/office-render/src/pdf.rs`
+
+````rust
+//! PDF を開いて、1ページずつ画像にする。
+//!
+//! PDF に埋め込まれていないフォントは、このPCのフォントから同じ名前のものを探す。
+//! 見つからない日本語の書体は、游ゴシックなどの日本語フォントで代わりに描く。
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, PoisonError};
+
+use hayro::hayro_interpret::font::{FallbackFontQuery, FontData, FontQuery};
+use hayro::hayro_interpret::InterpreterSettings;
+use hayro::hayro_syntax::{DecryptionError, LoadPdfError, Pdf};
+use hayro::vello_cpu::color::palette::css::WHITE;
+use hayro::{PixmapSettings, RenderCache, RenderSettings};
+
+use crate::fonts::SystemFonts;
+
+/// PDF の 1pt は 1/72 インチ、画面の 1px は 1/96 インチ。
+const PX_PER_PT: f32 = 96.0 / 72.0;
+
+pub struct PdfDocument {
+    pdf: Pdf,
+    settings: InterpreterSettings,
+    /// 代わりのフォントで描いた書体の報告(描くたびに集め直す)。
+    substitutions: Arc<Mutex<Vec<String>>>,
+}
+
+/// 開けなかった理由。`locked` はパスワードがあれば開けるかもしれないとき。
+pub struct PdfError {
+    pub message: String,
+    pub locked: bool,
+}
+
+impl PdfDocument {
+    pub fn open(bytes: Vec<u8>, password: Option<&str>, fonts: Arc<SystemFonts>) -> Result<Self, PdfError> {
+        let pdf = Pdf::new_with_password(bytes, password.unwrap_or("")).map_err(|e| match e {
+            LoadPdfError::Decryption(DecryptionError::PasswordProtected) => PdfError {
+                message: if password.is_some() { "パスワードが違います" } else { "パスワードがかかっています" }.into(),
+                locked: true,
+            },
+            LoadPdfError::Decryption(_) => PdfError {
+                message: "このPDFの暗号化方式には対応していません".into(),
+                locked: false,
+            },
+            LoadPdfError::Invalid => PdfError { message: "PDFファイルが壊れているため開けません".into(), locked: false },
+        })?;
+        if pdf.pages().is_empty() {
+            return Err(PdfError { message: "ページが1枚もありません".into(), locked: false });
+        }
+        let substitutions = Arc::new(Mutex::new(Vec::new()));
+        let resolver = Resolver { fonts, files: Mutex::default(), substitutions: substitutions.clone() };
+        let settings = InterpreterSettings {
+            font_resolver: Arc::new(move |query| resolver.resolve(query)),
+            ..Default::default()
+        };
+        Ok(Self { pdf, settings, substitutions })
+    }
+
+    pub fn pages(&self) -> usize {
+        self.pdf.pages().len()
+    }
+
+    /// ページの大きさ(px)。
+    pub fn page_size(&self, index: usize) -> Option<(f32, f32)> {
+        let (width, height) = self.pdf.pages().get(index)?.render_dimensions();
+        Some((width * PX_PER_PT, height * PX_PER_PT))
+    }
+
+    /// 1ページを RGBA で描く。長い辺は `max_side` px までに抑える。
+    pub fn render(&self, index: usize, scale: f32, max_side: f32) -> Option<(usize, usize, Vec<u8>, Vec<String>)> {
+        let page = self.pdf.pages().get(index)?;
+        let (width, height) = page.render_dimensions();
+        let scale = (scale * PX_PER_PT).min(max_side / width.max(height).max(1.0));
+        self.substitutions.lock().unwrap_or_else(PoisonError::into_inner).clear();
+        let pixmap = hayro::render(
+            page,
+            &RenderCache::new(),
+            &self.settings,
+            &RenderSettings::default(),
+            // 白地に描くので、乗算済みのアルファでもそのまま普通の RGBA になる
+            &PixmapSettings { x_scale: scale, y_scale: scale, bg_color: WHITE },
+        );
+        let notes = std::mem::take(&mut *self.substitutions.lock().unwrap_or_else(PoisonError::into_inner));
+        Some((
+            usize::from(pixmap.width()),
+            usize::from(pixmap.height()),
+            pixmap.data_as_u8_slice().to_vec(),
+            notes,
+        ))
+    }
+}
+
+struct Resolver {
+    fonts: Arc<SystemFonts>,
+    /// 一度開いたフォントファイルは使い回す。
+    files: Mutex<HashMap<PathBuf, FontData>>,
+    substitutions: Arc<Mutex<Vec<String>>>,
+}
+
+impl Resolver {
+    fn resolve(&self, query: &FontQuery) -> Option<(FontData, u32)> {
+        let query = match query {
+            // 標準の14書体は描画部品に入っているものを使う
+            FontQuery::Standard(font) => return Some(font.get_font_data()),
+            FontQuery::Fallback(query) => query,
+        };
+        for name in names(query) {
+            if let Some((path, index)) = self.fonts.locate(&name, query.is_bold, query.is_italic) {
+                if let Some(data) = self.load(path) {
+                    return Some((data, index));
+                }
+            }
+        }
+        let wanted = names(query).into_iter().next().unwrap_or_else(|| "(名前なし)".into());
+        // 文字集合の指定がある書体は、ほぼ日本語などの CJK フォント
+        if query.character_collection.is_some() {
+            let found = self.fonts.locate_japanese(query.is_serif, query.is_fixed_pitch, query.is_bold);
+            if let Some((path, index, used)) = found {
+                if let Some(data) = self.load(path) {
+                    self.report(format!("フォント「{wanted}」が無いため「{used}」で表示"));
+                    return Some((data, index));
+                }
+            }
+        }
+        let standard = query.pick_standard_font();
+        self.report(format!("フォント「{wanted}」が無いため標準の書体で表示"));
+        Some(standard.get_font_data())
+    }
+
+    fn load(&self, path: PathBuf) -> Option<FontData> {
+        let mut files = self.files.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(data) = files.get(&path) {
+            return Some(data.clone());
+        }
+        let file = std::fs::File::open(&path).ok()?;
+        // SAFETY: 読み取り専用のマップ。フォントファイルはOSが管理しており、
+        // 表示中に書き換えられることは想定しない。
+        let map = unsafe { memmap2::Mmap::map(&file) }.ok()?;
+        let data: FontData = Arc::new(map);
+        files.insert(path, data.clone());
+        Some(data)
+    }
+
+    fn report(&self, note: String) {
+        let mut list = self.substitutions.lock().unwrap_or_else(PoisonError::into_inner);
+        if !list.contains(&note) {
+            list.push(note);
+        }
+    }
+}
+
+/// PDF の書体名の候補。部分埋め込みの印「ABCDEF+」や「,Bold」「-Italic」を外したものも試す。
+fn names(query: &FallbackFontQuery) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for name in [&query.font_family, &query.post_script_name, &query.font_name].into_iter().flatten() {
+        let name = match name.split_once('+') {
+            Some((tag, rest)) if tag.len() == 6 && tag.chars().all(|c| c.is_ascii_uppercase()) => rest,
+            _ => name.as_str(),
+        };
+        let plain = name.split(',').next().unwrap_or(name);
+        let base = ["-BoldItalic", "-Bold", "-Italic", "-Regular"]
+            .iter()
+            .find_map(|suffix| plain.strip_suffix(suffix))
+            .unwrap_or(plain);
+        for candidate in [name, plain, base] {
+            if !candidate.is_empty() && !out.iter().any(|known| known == candidate) {
+                out.push(candidate.to_string());
+            }
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn subset_tags_and_styles_are_removed() {
+        let query = FallbackFontQuery {
+            post_script_name: Some("ABCDEF+MS-Gothic,Bold".into()),
+            ..Default::default()
+        };
+        assert_eq!(names(&query), ["MS-Gothic,Bold", "MS-Gothic"]);
+        let query = FallbackFontQuery { font_name: Some("Arial-BoldMT".into()), ..Default::default() };
+        assert_eq!(names(&query), ["Arial-BoldMT"]);
+        let query = FallbackFontQuery { font_name: Some("Meiryo-Bold".into()), ..Default::default() };
+        assert_eq!(names(&query), ["Meiryo-Bold", "Meiryo"]);
+    }
+}
+````
+
+### ファイル: `crates/office-render/tests/formats.rs`
+
+````rust
+//! 旧形式・パスワード付き・PDF の見本(tests/fixtures、scripts/make_fixtures.ps1 で作成)を
+//! 実際に開いて描けることを確かめる。パスワードはすべて「peek」。
+
+use std::path::PathBuf;
+
+use office_render::engine::{
+    self, Document, Job, Meta, OpenError, SheetView, open_document_with_password, render,
+};
+
+fn fixture(name: &str) -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures").join(name)
+}
+
+fn open(name: &str, password: Option<&str>) -> Result<(Document, Meta), OpenError> {
+    engine::use_system_fonts();
+    open_document_with_password(&fixture(name), password)
+}
+
+/// 白くない画素の割合。何かが描かれていることを確かめる。
+fn inked(document: &Document, job: Job) -> f64 {
+    let (image, _, _) = render(document, job).expect("描画できない");
+    assert!(image.width > 0 && image.height > 0);
+    let dark = image.rgba.chunks(4).filter(|p| p[0] < 200 || p[1] < 200 || p[2] < 200).count();
+    dark as f64 / (image.width * image.height) as f64
+}
+
+fn slide(index: usize) -> Job {
+    Job::Slide { index, scale: 1.0 }
+}
+
+#[test]
+fn old_excel_opens_with_its_sheets() {
+    let (document, meta) = open("book.xls", None).unwrap();
+    let Meta::Book { sheets, active } = meta else { panic!("ブックとして開けていない") };
+    let names: Vec<_> = sheets.iter().map(|s| s.name.as_str()).collect();
+    assert_eq!(names, ["売上", "メモ"]);
+    assert_eq!(active, 0);
+    let view = SheetView { sheet: 0, x: 0.0, y: 0.0, width: 400.0, height: 200.0, scale: 1.0 };
+    assert!(inked(&document, Job::Sheet(view)) > 0.005);
+}
+
+#[test]
+fn old_powerpoint_opens_with_its_slides() {
+    let (document, meta) = open("deck.ppt", None).unwrap();
+    let Meta::Deck { slides, width, height } = meta else { panic!("スライドとして開けていない") };
+    assert_eq!(slides.len(), 2);
+    assert!(width > height);
+    assert!(inked(&document, slide(0)) > 0.002);
+    assert!(inked(&document, slide(1)) > 0.01);
+}
+
+#[test]
+fn locked_excel_asks_for_the_password() {
+    let error = open("locked.xlsx", None).err().unwrap();
+    assert!(error.needs_password, "{}", error.message);
+    assert_eq!(error.message, "パスワードがかかっています");
+    let error = open("locked.xlsx", Some("wrong")).err().unwrap();
+    assert!(error.needs_password);
+    assert_eq!(error.message, "パスワードが違います");
+    let (_, meta) = open("locked.xlsx", Some("peek")).unwrap();
+    assert!(matches!(meta, Meta::Book { ref sheets, .. } if sheets.len() == 2));
+}
+
+#[test]
+fn locked_powerpoint_opens_with_the_password() {
+    assert!(open("locked.pptx", None).err().unwrap().needs_password);
+    let (document, meta) = open("locked.pptx", Some("peek")).unwrap();
+    assert!(matches!(meta, Meta::Deck { ref slides, .. } if slides.len() == 2));
+    assert!(inked(&document, slide(1)) > 0.01);
+}
+
+#[test]
+fn locked_old_excel_is_reported_as_unsupported() {
+    let error = open("locked.xls", Some("peek")).err().unwrap();
+    assert!(!error.needs_password);
+    assert!(error.message.contains("対応していません"), "{}", error.message);
+}
+
+#[test]
+fn pdf_pages_open_as_slides() {
+    let (document, meta) = open("doc.pdf", None).unwrap();
+    let Meta::Deck { slides, width, height } = meta else { panic!("ページとして開けていない") };
+    assert_eq!(slides.len(), 2);
+    // A4縦: 595 x 842pt = 793 x 1123px
+    assert!((width - 793.3).abs() < 1.0 && (height - 1122.7).abs() < 1.0, "{width} x {height}");
+    assert!(inked(&document, slide(0)) > 0.001);
+    let (image, _, _) = render(&document, Job::Slide { index: 1, scale: 0.5 }).unwrap();
+    assert!(image.width.abs_diff(397) <= 1 && image.height.abs_diff(561) <= 1, "{} x {}", image.width, image.height);
+    assert!(render(&document, slide(2)).is_err());
+}
+
+#[test]
+fn locked_pdf_opens_with_the_password() {
+    let error = open("locked.pdf", None).err().unwrap();
+    assert!(error.needs_password);
+    assert_eq!(open("locked.pdf", Some("nope")).err().unwrap().message, "パスワードが違います");
+    let (document, _) = open("locked.pdf", Some("peek")).unwrap();
+    let (image, _, _) = render(&document, slide(0)).unwrap();
+    // 左上寄りの緑の四角(72,600 から 300x120pt)の中ほど
+    let (x, y) = (200 * image.width / 595, (842 - 660) * image.height / 842);
+    let p = &image.rgba[(y * image.width + x) * 4..][..4];
+    // 塗りの色は 0.11 0.43 0.33 = (28, 110, 84)
+    let near = |a: u8, b: u8| a.abs_diff(b) <= 3;
+    assert!(near(p[0], 28) && near(p[1], 110) && near(p[2], 84), "塗りの色ではない: {p:?}");
+}
+````
+
 ### ファイル: `crates/office-render/examples/render.rs`
 
 ````rust
-//! 画面なしで描画を確かめる: cargo run -p office-render --example render -- 入力ファイル 出力フォルダ
+//! 画面なしで描画を確かめる: cargo run -p office-render --example render -- 入力ファイル 出力フォルダ [パスワード]
 use office_render::engine::*;
 use std::time::Instant;
 
@@ -3723,7 +4414,7 @@ fn main() {
     use_system_fonts();
     println!("fonts {:?}", t.elapsed());
     let t = Instant::now();
-    let (doc, meta) = open_document(args[1].as_ref()).unwrap();
+    let (doc, meta) = open_document_with_password(args[1].as_ref(), args.get(3).map(String::as_str)).unwrap();
     println!("open {:?}", t.elapsed());
     let jobs: Vec<Job> = match &meta {
         Meta::Book { sheets, .. } => sheets
@@ -3865,6 +4556,11 @@ def license_files(package):
     for path in sorted(root.iterdir()):
         if path.is_file() and path.name.lower().startswith(NAMES) and path not in found:
             found.append(path)
+    # 組み込みのフォントなどに付いたライセンス(例: hayro-font の assets/LICENSE_FOXIT)
+    for folder in sorted(p for p in root.iterdir() if p.is_dir() and p.name not in ("src", "tests", "benches", "examples", "target")):
+        for path in sorted(folder.iterdir()):
+            if path.is_file() and path.name.lower().startswith(NAMES) and path.suffix != ".rs":
+                found.append(path)
     return found
 
 
@@ -3914,7 +4610,8 @@ def main():
             lines.append("")
             continue
         for f in files:
-            lines += ["", f"--- {f.name} ---", f.read_text(encoding="utf-8", errors="replace").rstrip()]
+            name = f.relative_to(pathlib.Path(p["manifest_path"]).parent).as_posix()
+            lines += ["", f"--- {name} ---", f.read_text(encoding="utf-8", errors="replace").rstrip()]
         lines.append("")
     # Apache License 2.0 の全文。依存クレートの LICENSE-APACHE から取る
     apache = next(
@@ -3980,12 +4677,238 @@ Remove-Item -Recurse -Force $stage
 "{0}  {1:N0} bytes" -f $zip, (Get-Item $zip).Length
 ````
 
+### ファイル: `scripts/make_fixtures.ps1`
+
+````powershell
+# テスト用の見本ファイルを作り直す(Office の入った Windows で実行する)。
+# 使い方(プロジェクトのフォルダで): powershell -ExecutionPolicy Bypass -File scripts\make_fixtures.ps1
+# 出力先: crates\office-render\tests\fixtures\  パスワードはすべて「peek」
+#   book.xls      旧形式の Excel(2シート、日本語と数値と結合セル)
+#   locked.xls    パスワード付きの旧形式 Excel(開けないことを確かめる)
+#   deck.ppt      旧形式の PowerPoint(2枚)
+#   locked.xlsx   パスワード付きの Excel
+#   locked.pptx   パスワード付きの PowerPoint
+#   doc.pdf       PowerPoint で作った PDF(日本語、A4縦の2ページ)
+#   locked.pdf    パスワード付きの PDF(scripts\lock_pdf.py で作る)
+$ErrorActionPreference = 'Stop'
+Set-Location (Split-Path $PSScriptRoot)
+$out = (New-Item -ItemType Directory -Force 'crates\office-render\tests\fixtures').FullName
+$password = 'peek'
+
+function Add-Sheets($book) {
+    $first = $book.Worksheets.Item(1)
+    $first.Name = '売上'
+    $first.Range('A1').Value2 = '支店別の売上'
+    $first.Range('A1:C1').Merge()
+    $first.Range('A2').Value2 = '支店'
+    $first.Range('B2').Value2 = '4月'
+    $first.Range('C2').Value2 = '5月'
+    $rows = @(@('東京', 120, 135), @('大阪', 98, 101), @('名古屋', 64, 70))
+    for ($i = 0; $i -lt $rows.Count; $i++) {
+        $row = $i + 3
+        $first.Range("A$row").Value2 = [string]$rows[$i][0]
+        $first.Range("B$row").Value2 = [double]$rows[$i][1]
+        $first.Range("C$row").Value2 = [double]$rows[$i][2]
+    }
+    $first.Range('A2:C2').Interior.Color = 0xD9EAD3
+    $first.Range('B6').Formula = '=SUM(B3:B5)'
+    $second = $book.Worksheets.Add([Type]::Missing, $first)
+    $second.Name = 'メモ'
+    $second.Range('B2').Value2 = '2枚目のシート'
+}
+
+$excel = New-Object -ComObject Excel.Application
+try {
+    $excel.Visible = $false
+    $excel.DisplayAlerts = $false
+    foreach ($item in @(@('book.xls', 56, ''), @('locked.xls', 56, $password), @('locked.xlsx', 51, $password))) {
+        $book = $excel.Workbooks.Add()
+        Add-Sheets $book
+        $book.Worksheets.Item(1).Activate()
+        $path = Join-Path $out $item[0]
+        if (Test-Path $path) { Remove-Item $path }
+        if ($item[2]) { $book.SaveAs($path, $item[1], $item[2]) } else { $book.SaveAs($path, $item[1]) }
+        $book.Close($false)
+    }
+} finally {
+    $excel.Quit()
+    [void][Runtime.InteropServices.Marshal]::ReleaseComObject($excel)
+}
+
+$powerpoint = New-Object -ComObject PowerPoint.Application
+try {
+    foreach ($item in @(@('deck.ppt', 1, ''), @('locked.pptx', 24, $password))) {
+        # 2つ目の引数 0 = 窓を出さずに作る
+        $deck = $powerpoint.Presentations.Add(0)
+        $title = $deck.Slides.Add(1, 1)
+        $title.Shapes.Item(1).TextFrame.TextRange.Text = '旧形式のスライド'
+        $title.Shapes.Item(2).TextFrame.TextRange.Text = 'Office Peek の見本'
+        $body = $deck.Slides.Add(2, 2)
+        $body.Shapes.Item(1).TextFrame.TextRange.Text = '2枚目'
+        $body.Shapes.Item(2).TextFrame.TextRange.Text = "箇条書き1`r箇条書き2"
+        $shape = $body.Shapes.AddShape(1, 520, 300, 160, 100)
+        $shape.Fill.ForeColor.RGB = 0x536E1B
+        if ($item[2]) { $deck.Password = $item[2] }
+        $path = Join-Path $out $item[0]
+        if (Test-Path $path) { Remove-Item $path }
+        $deck.SaveAs($path, $item[1])
+        $deck.Close()
+    }
+} finally {
+    $powerpoint.Quit()
+    [void][Runtime.InteropServices.Marshal]::ReleaseComObject($powerpoint)
+}
+
+$powerpoint = New-Object -ComObject PowerPoint.Application
+try {
+    # 縦長(A4)の2ページの PDF。PowerPoint で作り、フォントは埋め込まれる
+    $deck = $powerpoint.Presentations.Add(0)
+    $deck.PageSetup.SlideWidth = 595
+    $deck.PageSetup.SlideHeight = 842
+    foreach ($text in @("PDF の見本`r1ページ目の本文です。", '2ページ目です。')) {
+        $page = $deck.Slides.Add($deck.Slides.Count + 1, 12)
+        $box = $page.Shapes.AddTextbox(1, 60, 60, 475, 200)
+        $box.TextFrame.TextRange.Text = $text
+        $box.TextFrame.TextRange.Font.Size = 24
+    }
+    $path = Join-Path $out 'doc.pdf'
+    if (Test-Path $path) { Remove-Item $path }
+    $deck.SaveAs($path, 32)
+    $deck.Close()
+} finally {
+    $powerpoint.Quit()
+    [void][Runtime.InteropServices.Marshal]::ReleaseComObject($powerpoint)
+}
+
+# COM の参照を手放して、Office が残らないようにする
+[GC]::Collect()
+[GC]::WaitForPendingFinalizers()
+
+py -3 -I scripts\lock_pdf.py (Join-Path $out 'locked.pdf') $password
+if ($LASTEXITCODE -ne 0) { throw 'locked.pdf を作れませんでした' }
+Get-ChildItem $out | Select-Object Name, Length
+````
+
+### ファイル: `scripts/lock_pdf.py`
+
+````python
+"""テスト用の、パスワード付き PDF を作る(標準ライブラリだけで書く)。
+
+使い方: py -3 -I scripts/lock_pdf.py 出力.pdf パスワード
+1ページに四角と英字の1行を描き、RC4 128bit(暗号化の版3)で暗号化する。
+"""
+
+import hashlib
+import sys
+
+PAD = bytes.fromhex(
+    "28BF4E5E4E758A4164004E56FFFA01082E2E00B6D0683E802F0CA9FE6453697A"
+)
+FILE_ID = bytes.fromhex("6F66666963652D7065656B2D74657374")  # 固定にして、毎回同じファイルになるようにする
+PERMISSIONS = -4  # 印刷などをすべて許す
+
+
+def rc4(key: bytes, data: bytes) -> bytes:
+    s = list(range(256))
+    j = 0
+    for i in range(256):
+        j = (j + s[i] + key[i % len(key)]) % 256
+        s[i], s[j] = s[j], s[i]
+    out = bytearray()
+    i = j = 0
+    for byte in data:
+        i = (i + 1) % 256
+        j = (j + s[i]) % 256
+        s[i], s[j] = s[j], s[i]
+        out.append(byte ^ s[(s[i] + s[j]) % 256])
+    return bytes(out)
+
+
+def padded(password: str) -> bytes:
+    return (password.encode("latin-1") + PAD)[:32]
+
+
+def owner_entry(owner: str, user: str) -> bytes:
+    digest = hashlib.md5(padded(owner)).digest()
+    for _ in range(50):
+        digest = hashlib.md5(digest).digest()
+    value = rc4(digest, padded(user))
+    for round_ in range(1, 20):
+        value = rc4(bytes(b ^ round_ for b in digest), value)
+    return value
+
+
+def file_key(user: str, o: bytes) -> bytes:
+    data = padded(user) + o + PERMISSIONS.to_bytes(4, "little", signed=True) + FILE_ID
+    digest = hashlib.md5(data).digest()
+    for _ in range(50):
+        digest = hashlib.md5(digest).digest()
+    return digest
+
+
+def user_entry(key: bytes) -> bytes:
+    value = rc4(key, hashlib.md5(PAD + FILE_ID).digest())
+    for round_ in range(1, 20):
+        value = rc4(bytes(b ^ round_ for b in key), value)
+    return value + bytes(16)
+
+
+def object_key(key: bytes, number: int) -> bytes:
+    salt = number.to_bytes(3, "little") + (0).to_bytes(2, "little")
+    return hashlib.md5(key + salt).digest()[: min(len(key) + 5, 16)]
+
+
+def main() -> None:
+    out, password = sys.argv[1], sys.argv[2]
+    o = owner_entry(password + "-owner", password)
+    key = file_key(password, o)
+    u = user_entry(key)
+
+    content = (
+        b"0.11 0.43 0.33 rg 72 600 300 120 re f\n"
+        b"BT /F1 28 Tf 72 520 Td (Locked PDF for Office Peek) Tj ET\n"
+    )
+    objects = {
+        1: b"<< /Type /Catalog /Pages 2 0 R >>",
+        2: b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        3: b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] "
+        b"/Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>",
+        4: None,  # 中身(暗号化する)
+        5: b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+        6: b"<< /Filter /Standard /V 2 /R 3 /Length 128 /P %d /O <%s> /U <%s> >>"
+        % (PERMISSIONS, o.hex().encode(), u.hex().encode()),
+    }
+    sealed = rc4(object_key(key, 4), content)
+    objects[4] = b"<< /Length %d >>\nstream\n" % len(sealed) + sealed + b"\nendstream"
+
+    body = bytearray(b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n")
+    offsets = {}
+    for number in sorted(objects):
+        offsets[number] = len(body)
+        body += b"%d 0 obj\n" % number + objects[number] + b"\nendobj\n"
+    xref = len(body)
+    body += b"xref\n0 %d\n0000000000 65535 f \n" % (len(objects) + 1)
+    for number in sorted(objects):
+        body += b"%010d 00000 n \n" % offsets[number]
+    body += (
+        b"trailer\n<< /Size %d /Root 1 0 R /Encrypt 6 0 R /ID [<%s> <%s>] >>\n"
+        % (len(objects) + 1, FILE_ID.hex().encode(), FILE_ID.hex().encode())
+    )
+    body += b"startxref\n%d\n%%%%EOF\n" % xref
+    with open(out, "wb") as f:
+        f.write(body)
+
+
+if __name__ == "__main__":
+    main()
+````
+
 ### ファイル: `README.md`
 
 ````markdown
 # reOfficePeak (Office Peek)
 
-xlsx / pptx を表示するだけの、軽量な Windows 用ビューア(試作版)。
+Excel (xlsx / xls)、PowerPoint (pptx / ppt)、PDF を表示するだけの、軽量な Windows 用ビューア(試作版)。
 元のファイルには書き込みません。通信もしません。インストール不要で、exe 1個で動きます。
 
 ## ダウンロード
@@ -3995,13 +4918,15 @@ Releases から `office-peek-0.1.2-windows-x64.zip` を取り、好きな場所�
 
 ## 使い方
 
-- `office-peek.exe` を起動すると、小さな「D&D」の窓が出ます。ここに xlsx / pptx をドロップすると開き、窓が広がります。
+- `office-peek.exe` を起動すると、小さな「D&D」の窓が出ます。ここにファイルをドロップすると開き、窓が広がります。
+- パスワード付きのファイル(xlsx / pptx / PDF)は、パスワードを聞く欄が出ます。入れて Enter で開きます。パスワードはどこにも保存しません。
+- PDF は PowerPoint と同じ画面で、ページをスライドのように送って見ます。
 - exe のアイコンへ直接ドロップしても、「送る」や「プログラムから開く」で選んでも開けます。
 - `office-peek.exe --tray` で起動すると、窓を出さずにタスクトレイに常駐します。
   アイコンの左クリックで「D&D」の窓が開き、右クリックのメニューから常駐を終了できます。
   ログオン時に常駐させたい場合は、`--tray` 付きのショートカットを `shell:startup` に置いてください。
 
-| 操作 | Excel | PowerPoint |
+| 操作 | Excel | PowerPoint / PDF |
 |---|---|---|
 | 移動 | ホイール / ドラッグ / 矢印 / PageUp・Down | ホイール / 矢印 / PageUp・Down / Space |
 | 拡大・縮小 | Ctrl+ホイール | Ctrl+ホイール |
@@ -4016,7 +4941,9 @@ Releases から `office-peek-0.1.2-windows-x64.zip` を取り、好きな場所�
 - カラースケール、データバー、アイコンセット(条件付き書式)
 - Excel 内の SmartArt、コメント、フォーム部品
 - アニメーション、動画、音声
-- パスワード付きファイル、旧形式 (.xls / .ppt)
+- パスワード付きの旧形式 (.xls / .ppt)。Excel や PowerPoint で xlsx / pptx に保存し直すと開けます
+- .xls のグラフ・図形(旧形式は xlsx に変換して表示するため、変換で落ちるものは出ません)
+- PDF の文字の選択・検索、しおり、リンク
 
 ## Windows でのビルド
 
@@ -4037,12 +4964,15 @@ Rust 1.95 以上 (https://rustup.rs) と Visual Studio Build Tools (C++) を入�
   - `src/engine.rs` 読み込みと描画のスレッド、固定枠と結合セルの合成
   - `src/drawings.rs` Excel の図形・テキストボックスの描画
   - `src/fonts.rs` PC のフォント検索と代替
+  - `src/pdf.rs` PDF の読み込みと描画
+  - `tests/` 旧形式・パスワード付き・PDF の見本を開くテスト(見本は `scripts/make_fixtures.ps1` で作り直せる)
 - `src/tray.rs` タスクトレイ常駐 (`--tray`)
 - `src/ui_tests.rs` 画面の操作テスト
 - `build.rs` アイコンを描き、exe に埋め込む
 - `docs/office-peek-spec.md` 仕様書(全ソースを付録に収録)
 
 描画エンジンは betteroffice-xlsx / betteroffice-pptx 0.7.1 (Apache-2.0)。
+PDF は hayro 0.10、旧形式の変換とパスワードの解除は xxun-gridcraft-xlsx / xxun-ppt / xxun-deckcraft-pptx 0.7.0 (いずれも MIT / Apache-2.0)。
 
 ## ライセンス
 

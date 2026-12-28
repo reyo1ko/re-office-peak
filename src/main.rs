@@ -107,6 +107,8 @@ struct SlideImage {
 struct Deck {
     slides: Vec<SlideMeta>,
     size: Vec2,
+    /// `size` と縦横比が違うページ(PDFの横向きのページなど)。描いた結果から知る
+    odd_sizes: HashMap<usize, Vec2>,
     index: usize,
     /// None は「画面に合わせる」
     zoom: Option<f32>,
@@ -120,10 +122,20 @@ struct Deck {
     wheel: f32,
 }
 
+/// パスワードの入力待ち。
+struct Locked {
+    path: PathBuf,
+    /// 「パスワードがかかっています」「パスワードが違います」
+    reason: String,
+    password: String,
+    focused: bool,
+}
+
 enum View {
     Empty,
     Loading,
     Failed(String),
+    Locked(Locked),
     Book(Book),
     Deck(Deck),
 }
@@ -215,6 +227,7 @@ impl App {
                     self.view = View::Deck(Deck {
                         slides,
                         size: vec2(width, height),
+                        odd_sizes: HashMap::new(),
                         index: 0,
                         zoom: None,
                         pan: Vec2::ZERO,
@@ -226,6 +239,9 @@ impl App {
                         full: false,
                         wheel: 0.0,
                     });
+                }
+                Event::OpenFailed { path, message, needs_password: true } => {
+                    self.view = View::Locked(Locked { path, reason: message, password: String::new(), focused: false });
                 }
                 Event::OpenFailed { message, .. } => self.view = View::Failed(message),
                 Event::RenderFailed { message, .. } => self.error = Some(message),
@@ -246,6 +262,7 @@ impl App {
                             });
                         }
                         (View::Deck(deck), Job::Slide { index, scale }) => {
+                            learn_size(deck, index, &image, scale);
                             if (scale - deck.thumbs_asked).abs() < 1e-4 {
                                 let texture = upload(ctx, "thumb", image, TextureOptions::LINEAR);
                                 deck.thumbs.insert(index, texture);
@@ -303,12 +320,18 @@ impl eframe::App for App {
 
         let screen = ui.max_rect();
         ui.painter().rect_filled(screen, 0.0, DESK);
+        let mut unlock = None;
         match &mut self.view {
             View::Empty => message(ui, screen, "D&D", ""),
             View::Loading => {
                 message(ui, screen, "読み込んでいます…", &self.title);
             }
             View::Failed(reason) => message(ui, screen, "開けませんでした", reason),
+            View::Locked(locked) => {
+                if let Some(password) = password_form(ui, screen, locked) {
+                    unlock = Some((locked.path.clone(), password));
+                }
+            }
             View::Book(book) => {
                 let (body, bar) = split_bottom(screen, 34.0);
                 book_body(ui, body, book, &self.engine);
@@ -329,6 +352,10 @@ impl eframe::App for App {
                     deck_bar(ui, bar, deck, &self.notes, self.error.as_deref());
                 }
             }
+        }
+        if let Some((path, password)) = unlock {
+            self.view = View::Loading;
+            self.engine.open_with_password(path, password);
         }
         if ctx.input(|i| !i.raw.hovered_files.is_empty()) {
             let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("drop")));
@@ -373,6 +400,38 @@ fn message(ui: &mut Ui, rect: Rect, head: &str, detail: &str) {
     let width = if small { (rect.width() - 24.0).max(60.0) } else { (rect.width() - 80.0).max(100.0) };
     let galley = painter.layout(detail.to_owned(), FontId::proportional(detail_size), FAINT, width);
     painter.galley(center + vec2(-galley.size().x / 2.0, gap * 0.6), galley, FAINT);
+}
+
+/// パスワードの入力欄。Enter か「開く」で、入力されたパスワードを返す。
+/// 待ち受けの小さな窓(280x140)にも収まる大きさにする。
+fn password_form(ui: &mut Ui, rect: Rect, locked: &mut Locked) -> Option<String> {
+    let small = is_small(rect);
+    let (head_size, field_width) = if small { (14.0, 160.0) } else { (20.0, 240.0) };
+    let row = vec2(field_width + 62.0, 28.0);
+    let head = rect.center() - vec2(0.0, if small { 22.0 } else { 34.0 });
+    ui.painter().text(head, Align2::CENTER_CENTER, &locked.reason, FontId::proportional(head_size), INK);
+    let area = Rect::from_center_size(rect.center() + vec2(0.0, if small { 12.0 } else { 14.0 }), row);
+    let mut submit = false;
+    ui.scope_builder(egui::UiBuilder::new().max_rect(area).layout(egui::Layout::left_to_right(egui::Align::Center)), |ui| {
+        let field = ui.add(
+            egui::TextEdit::singleline(&mut locked.password)
+                .password(true)
+                .hint_text("パスワード")
+                .desired_width(field_width),
+        );
+        if !locked.focused {
+            field.request_focus();
+            locked.focused = true;
+        }
+        let entered = field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+        let clicked = ui.button("開く").clicked();
+        submit = (entered || clicked) && !locked.password.is_empty();
+        if entered && !submit {
+            field.request_focus();
+        }
+    });
+    // 入力したパスワードは手元に残さない
+    submit.then(|| std::mem::take(&mut locked.password))
 }
 
 /// 下端のバー。右側の部品を先に置き、残りを `left` に渡す。
@@ -709,12 +768,33 @@ fn deck_keys(ctx: &egui::Context, deck: &mut Deck) {
     }
 }
 
+/// そのページの大きさ。ほとんどは資料全体の `size` と同じ。
+fn page_size(deck: &Deck, index: usize) -> Vec2 {
+    deck.odd_sizes.get(&index).copied().unwrap_or(deck.size)
+}
+
+/// 描いた画像から、縦横比が違うページの大きさを覚える。一度覚えたら変えない
+/// (変えると「画面に合わせる」倍率が揺れて、描き直しが続くため)。
+fn learn_size(deck: &mut Deck, index: usize, image: &Image, scale: f32) {
+    if deck.odd_sizes.contains_key(&index) || image.width == 0 || image.height == 0 {
+        return;
+    }
+    let ratio = image.height as f32 / image.width as f32;
+    let usual = deck.size.y / deck.size.x;
+    if (ratio / usual - 1.0).abs() > 0.02 {
+        // 大きすぎて縮めて描かれた場合でも、縦横比だけは正しい
+        let width = (image.width as f32 / scale).max(1.0);
+        deck.odd_sizes.insert(index, vec2(width, width * ratio));
+    }
+}
+
 fn slide_area(ui: &mut Ui, rect: Rect, deck: &mut Deck, engine: &Engine) {
     let ctx = ui.ctx().clone();
     let ppp = ctx.pixels_per_point();
     let response = ui.interact(rect, ui.scope_id().with("slide"), Sense::click_and_drag());
     let room = if deck.full { rect } else { rect.shrink(18.0) };
-    let fit = (room.width() / deck.size.x).min(room.height() / deck.size.y).max(0.05);
+    let page = page_size(deck, deck.index);
+    let fit = (room.width() / page.x).min(room.height() / page.y).max(0.05);
     let (wheel, pinch) = ctx.input(|i| (i.smooth_scroll_delta(), i.zoom_delta().powf(0.4)));
     if response.hovered() && pinch != 1.0 {
         let old = deck.zoom.unwrap_or(fit);
@@ -724,7 +804,7 @@ fn slide_area(ui: &mut Ui, rect: Rect, deck: &mut Deck, engine: &Engine) {
         deck.zoom = Some(new);
     }
     let zoom = deck.zoom.unwrap_or(fit);
-    let size = deck.size * zoom;
+    let size = page * zoom;
     let slack = vec2((size.x - room.width()).max(0.0), (size.y - room.height()).max(0.0)) / 2.0;
     if response.hovered() {
         if slack.y > 0.0 {
@@ -786,12 +866,13 @@ fn thumbnails(ui: &mut Ui, rect: Rect, deck: &mut Deck, engine: &Engine) {
             engine.render_idle(Job::Slide { index, scale });
         }
     }
-    let height = THUMB_W * deck.size.y / deck.size.x;
     let mut chosen = None;
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect.shrink2(vec2(6.0, 6.0))));
     egui::ScrollArea::vertical().auto_shrink(false).show(&mut child, |ui| {
         ui.spacing_mut().item_spacing.y = 10.0;
         for (index, slide) in deck.slides.iter().enumerate() {
+            let page = page_size(deck, index);
+            let height = THUMB_W * page.y / page.x;
             let (cell, response) =
                 ui.allocate_exact_size(vec2(THUMB_W + 34.0, height + 4.0), Sense::click());
             let selected = index == deck.index;

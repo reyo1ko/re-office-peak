@@ -1,4 +1,4 @@
-//! 画面なしで描画を確かめる: cargo run -p office-render --example render -- 入力ファイル 出力フォルダ
+//! 画面なしで描画を確かめる: cargo run -p office-render --example render -- 入力ファイル 出力フォルダ [パスワード]
 use office_render::engine::*;
 use std::time::Instant;
 
@@ -8,7 +8,7 @@ fn main() {
     use_system_fonts();
     println!("fonts {:?}", t.elapsed());
     let t = Instant::now();
-    let (doc, meta) = open_document(args[1].as_ref()).unwrap();
+    let (doc, meta) = open_document_with_password(args[1].as_ref(), args.get(3).map(String::as_str)).unwrap();
     println!("open {:?}", t.elapsed());
     let jobs: Vec<Job> = match &meta {
         Meta::Book { sheets, .. } => sheets
