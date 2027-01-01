@@ -815,6 +815,14 @@ description = "xlsx / pptx を画像に描く部品。画面のライブラリ�
 license = "MIT"
 publish = false
 
+[features]
+# 使う側が選ぶ。外すと、その形式は「対応していません」と返す
+default = ["pdf", "legacy"]
+# PDF
+pdf = ["dep:hayro"]
+# パスワード付きの xlsx / pptx と、旧形式の .xls / .ppt
+legacy = ["dep:gridcraft-xlsx", "dep:ppt", "dep:deckcraft-pptx"]
+
 [dependencies]
 betteroffice-xlsx = { version = "=0.7.1", default-features = false, features = ["raster", "fonts"] }
 betteroffice-pptx = { version = "=0.7.1", default-features = false, features = ["raster", "fonts"] }
@@ -826,12 +834,16 @@ unicode-normalization = "0.1"
 zip = { version = "8", default-features = false, features = ["deflate"] }
 roxmltree = "0.21"
 # PDF を描く
-hayro = "0.10"
+hayro = { version = "0.10", optional = true }
 # パスワード付きの xlsx / pptx を解く、.xls を xlsx に直す
-gridcraft-xlsx = { package = "xxun-gridcraft-xlsx", version = "=0.7.0" }
+gridcraft-xlsx = { package = "xxun-gridcraft-xlsx", version = "=0.7.0", optional = true }
 # .ppt を pptx に直す
-ppt = { package = "xxun-ppt", version = "=0.7.0" }
-deckcraft-pptx = { package = "xxun-deckcraft-pptx", version = "=0.7.0" }
+ppt = { package = "xxun-ppt", version = "=0.7.0", optional = true }
+deckcraft-pptx = { package = "xxun-deckcraft-pptx", version = "=0.7.0", optional = true }
+
+[[test]]
+name = "formats"
+required-features = ["pdf", "legacy"]
 ````
 
 ### ファイル: `crates/office-render/src/lib.rs`
@@ -840,11 +852,13 @@ deckcraft-pptx = { package = "xxun-deckcraft-pptx", version = "=0.7.0" }
 //! xlsx / pptx / xls / ppt / PDF を読み込み、画像(RGBA)に描く部品。
 //!
 //! 画面のライブラリには依存しない。reOfficePeak (egui) と reExplorer (gpui) が使う。
+//! PDF と旧形式(.xls / .ppt)・パスワード付きは、feature の `pdf` と `legacy` で外せる。
 //! `engine::Engine` は専用のスレッドで動き、結果を `events` に返す。
 
 pub mod drawings;
 pub mod engine;
 pub mod fonts;
+#[cfg(feature = "pdf")]
 pub mod pdf;
 ````
 
@@ -2476,6 +2490,7 @@ use betteroffice_xlsx as xlsx;
 
 use crate::drawings::{Archive, Parts, SheetShapes};
 use crate::fonts::SystemFonts;
+#[cfg(feature = "pdf")]
 use crate::pdf::PdfDocument;
 
 /// 1スライド/1画面あたりの描画上限(各辺px)。
@@ -2646,6 +2661,7 @@ pub enum Document {
     Book(Box<Book>),
     Deck(Box<pptx::Presentation>),
     /// PDF はページをスライドとして見せる(`Meta::Deck`)。
+    #[cfg(feature = "pdf")]
     Pdf(Box<PdfDocument>),
 }
 
@@ -2745,6 +2761,7 @@ const NOT_SUPPORTED: &str = "Excel / PowerPoint / PDF のファイルではな�
 
 /// 読み取り専用で保存された Office ファイルに使われる既定のパスワード。
 /// パスワードが渡されていないときに黙って試す。
+#[cfg(feature = "legacy")]
 const DEFAULT_PASSWORD: &str = "VelvetSweatshop";
 
 pub fn open_document(path: &Path) -> Result<(Document, Meta), String> {
@@ -2778,6 +2795,7 @@ fn open_package(bytes: &[u8]) -> Result<(Document, Meta), String> {
     }
 }
 
+#[cfg(feature = "legacy")]
 /// パスワード付きの .xlsx / .pptx と、旧形式の .xls / .ppt を開く。
 /// 旧形式は .xlsx / .pptx に直してから、いつもの道筋で開く。
 fn open_compound(bytes: &[u8], password: Option<&str>) -> Result<(Document, Meta), OpenError> {
@@ -2821,6 +2839,7 @@ fn open_compound(bytes: &[u8], password: Option<&str>) -> Result<(Document, Meta
     }
 }
 
+#[cfg(feature = "legacy")]
 /// パスワード付きの .xlsx / .pptx の暗号を解く。
 fn unlock(bytes: &[u8], password: Option<&str>) -> Result<Vec<u8>, OpenError> {
     use gridcraft_xlsx::DecryptError;
@@ -2837,6 +2856,7 @@ fn unlock(bytes: &[u8], password: Option<&str>) -> Result<Vec<u8>, OpenError> {
     }
 }
 
+#[cfg(feature = "pdf")]
 fn open_pdf(bytes: Vec<u8>, password: Option<&str>) -> Result<(Document, Meta), OpenError> {
     let pdf = PdfDocument::open(bytes, password, system_fonts())
         .map_err(|e| OpenError { message: e.message, needs_password: e.locked })?;
@@ -2844,6 +2864,16 @@ fn open_pdf(bytes: Vec<u8>, password: Option<&str>) -> Result<(Document, Meta), 
     // ページの大きさがまちまちでも、全体の縦横比は1ページ目に合わせる
     let (width, height) = pdf.page_size(0).unwrap_or((794.0, 1123.0));
     Ok((Document::Pdf(Box::new(pdf)), Meta::Deck { slides, width, height }))
+}
+
+#[cfg(not(feature = "pdf"))]
+fn open_pdf(_: Vec<u8>, _: Option<&str>) -> Result<(Document, Meta), OpenError> {
+    Err("PDF の表示には対応していません".into())
+}
+
+#[cfg(not(feature = "legacy"))]
+fn open_compound(_: &[u8], _: Option<&str>) -> Result<(Document, Meta), OpenError> {
+    Err("旧形式とパスワード付きのファイルの表示には対応していません".into())
 }
 
 fn open_book(bytes: &[u8], archive: &mut Archive) -> Result<(Document, Meta), String> {
@@ -2955,6 +2985,7 @@ pub fn render(document: &Document, job: Job) -> Result<Rendered, String> {
     match (document, job) {
         (Document::Book(book), Job::Sheet(view)) => render_sheet(book, view),
         (Document::Deck(deck), Job::Slide { index, scale }) => render_slide(deck, index, scale),
+        #[cfg(feature = "pdf")]
         (Document::Pdf(pdf), Job::Slide { index, scale }) => {
             let (width, height, rgba, notes) = pdf
                 .render(index, scale, MAX_SIDE)
@@ -4960,7 +4991,7 @@ Rust 1.95 以上 (https://rustup.rs) と Visual Studio Build Tools (C++) を入�
 ## 構成
 
 - `src/main.rs` 窓、操作、画面の描画 (egui)
-- `crates/office-render/` 読み込みと描画の部品。画面のライブラリに依存せず、[reExplorer](https://github.com/reyo1ko/reExplorer) のプレビューでも使う
+- `crates/office-render/` 読み込みと描画の部品。画面のライブラリに依存せず、[reExplorer](https://github.com/reyo1ko/reExplorer) のプレビューでも使う。PDF と旧形式・パスワード付きへの対応は、feature（`pdf`、`legacy`）で外せる
   - `src/engine.rs` 読み込みと描画のスレッド、固定枠と結合セルの合成
   - `src/drawings.rs` Excel の図形・テキストボックスの描画
   - `src/fonts.rs` PC のフォント検索と代替
