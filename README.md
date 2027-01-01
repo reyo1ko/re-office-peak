@@ -52,7 +52,7 @@ Rust 1.95 以上 (https://rustup.rs) と Visual Studio Build Tools (C++) を入�
 ## 構成
 
 - `src/main.rs` 窓、操作、画面の描画 (egui)
-- `crates/office-render/` 読み込みと描画の部品。画面のライブラリに依存せず、[reExplorer](https://github.com/reyo1ko/reExplorer) のプレビューでも使う
+- `crates/office-render/` 読み込みと描画の部品。画面のライブラリに依存せず、[reExplorer](https://github.com/reyo1ko/reExplorer) のプレビューでも使う。PDF と旧形式・パスワード付きへの対応は、feature（`pdf`、`legacy`）で外せる
   - `src/engine.rs` 読み込みと描画のスレッド、固定枠と結合セルの合成
   - `src/drawings.rs` Excel の図形・テキストボックスの描画
   - `src/fonts.rs` PC のフォント検索と代替

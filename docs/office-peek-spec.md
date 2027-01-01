@@ -176,7 +176,7 @@ PDF は PowerPoint と同じ画面・操作で見る（1ページを1枚のス�
 | ファイル | 役割 |
 |---|---|
 | `src/main.rs` | 窓、操作、画面の描画（egui / eframe） |
-| `crates/office-render/` | 読み込みと描画の部品（クレート `office-render`）。画面のライブラリに依存せず、reExplorer のプレビューでも使う。公開している関数や型を変えるときは、reExplorer 側も直す |
+| `crates/office-render/` | 読み込みと描画の部品（クレート `office-render`）。画面のライブラリに依存せず、reExplorer のプレビューでも使う。PDF と、旧形式・パスワード付きへの対応は、feature の `pdf` と `legacy` で外せる（既定は両方あり。reExplorer は両方外す）。reExplorer はこのリポジトリのコミットを指定して使うので、変更を届けるには reExplorer 側の指定も更新する |
 | `crates/office-render/src/engine.rs` | 読み込みと描画のスレッド、固定枠と結合セルの合成 |
 | `crates/office-render/src/drawings.rs` | Excel の図形・テキストボックス、図形の読み替え |
 | `crates/office-render/src/fonts.rs` | PC のフォント検索、代替、TTC からの取り出し |

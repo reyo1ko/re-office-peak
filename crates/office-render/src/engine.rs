@@ -13,6 +13,7 @@ use betteroffice_xlsx as xlsx;
 
 use crate::drawings::{Archive, Parts, SheetShapes};
 use crate::fonts::SystemFonts;
+#[cfg(feature = "pdf")]
 use crate::pdf::PdfDocument;
 
 /// 1スライド/1画面あたりの描画上限(各辺px)。
@@ -183,6 +184,7 @@ pub enum Document {
     Book(Box<Book>),
     Deck(Box<pptx::Presentation>),
     /// PDF はページをスライドとして見せる(`Meta::Deck`)。
+    #[cfg(feature = "pdf")]
     Pdf(Box<PdfDocument>),
 }
 
@@ -282,6 +284,7 @@ const NOT_SUPPORTED: &str = "Excel / PowerPoint / PDF のファイルではな�
 
 /// 読み取り専用で保存された Office ファイルに使われる既定のパスワード。
 /// パスワードが渡されていないときに黙って試す。
+#[cfg(feature = "legacy")]
 const DEFAULT_PASSWORD: &str = "VelvetSweatshop";
 
 pub fn open_document(path: &Path) -> Result<(Document, Meta), String> {
@@ -315,6 +318,7 @@ fn open_package(bytes: &[u8]) -> Result<(Document, Meta), String> {
     }
 }
 
+#[cfg(feature = "legacy")]
 /// パスワード付きの .xlsx / .pptx と、旧形式の .xls / .ppt を開く。
 /// 旧形式は .xlsx / .pptx に直してから、いつもの道筋で開く。
 fn open_compound(bytes: &[u8], password: Option<&str>) -> Result<(Document, Meta), OpenError> {
@@ -358,6 +362,7 @@ fn open_compound(bytes: &[u8], password: Option<&str>) -> Result<(Document, Meta
     }
 }
 
+#[cfg(feature = "legacy")]
 /// パスワード付きの .xlsx / .pptx の暗号を解く。
 fn unlock(bytes: &[u8], password: Option<&str>) -> Result<Vec<u8>, OpenError> {
     use gridcraft_xlsx::DecryptError;
@@ -374,6 +379,7 @@ fn unlock(bytes: &[u8], password: Option<&str>) -> Result<Vec<u8>, OpenError> {
     }
 }
 
+#[cfg(feature = "pdf")]
 fn open_pdf(bytes: Vec<u8>, password: Option<&str>) -> Result<(Document, Meta), OpenError> {
     let pdf = PdfDocument::open(bytes, password, system_fonts())
         .map_err(|e| OpenError { message: e.message, needs_password: e.locked })?;
@@ -381,6 +387,16 @@ fn open_pdf(bytes: Vec<u8>, password: Option<&str>) -> Result<(Document, Meta), 
     // ページの大きさがまちまちでも、全体の縦横比は1ページ目に合わせる
     let (width, height) = pdf.page_size(0).unwrap_or((794.0, 1123.0));
     Ok((Document::Pdf(Box::new(pdf)), Meta::Deck { slides, width, height }))
+}
+
+#[cfg(not(feature = "pdf"))]
+fn open_pdf(_: Vec<u8>, _: Option<&str>) -> Result<(Document, Meta), OpenError> {
+    Err("PDF の表示には対応していません".into())
+}
+
+#[cfg(not(feature = "legacy"))]
+fn open_compound(_: &[u8], _: Option<&str>) -> Result<(Document, Meta), OpenError> {
+    Err("旧形式とパスワード付きのファイルの表示には対応していません".into())
 }
 
 fn open_book(bytes: &[u8], archive: &mut Archive) -> Result<(Document, Meta), String> {
@@ -492,6 +508,7 @@ pub fn render(document: &Document, job: Job) -> Result<Rendered, String> {
     match (document, job) {
         (Document::Book(book), Job::Sheet(view)) => render_sheet(book, view),
         (Document::Deck(deck), Job::Slide { index, scale }) => render_slide(deck, index, scale),
+        #[cfg(feature = "pdf")]
         (Document::Pdf(pdf), Job::Slide { index, scale }) => {
             let (width, height, rgba, notes) = pdf
                 .render(index, scale, MAX_SIDE)
